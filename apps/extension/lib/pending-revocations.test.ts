@@ -63,6 +63,7 @@ describe('createPendingRevocationStore', () => {
     const pending = createPendingRevocationStore(
       fakeArea({ [PENDING_REVOCATIONS_KEY]: ['zlx_ok', 3] }),
     );
+    await pending.retry(() => Promise.resolve(err({ kind: 'network' })));
     expect(await pending.read()).toEqual(['zlx_ok']);
   });
 });

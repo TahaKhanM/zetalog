@@ -1,34 +1,20 @@
 #!/usr/bin/env node
-// Collect self-served university icons for badge marks.
-//
-// Provenance policy (see lib/uni-brand.ts and public/uni-logos/SOURCES.md):
-// badge logos may only come from a university's OWN web properties. This
-// script fetches each seeded university's homepage and downloads the icon the
-// institution itself publishes (apple-touch/manifest/link-rel icons served
-// from its own domain) — never a third-party aggregator. Every accepted mark
-// records its source URL in the generated manifest.
-//
-//   cd apps/web && node scripts/collect-uni-icons.mjs
-//
-// Quality gates: source raster at least 57px on its short side and roughly
-// square; the processed 64px tile must not be a flat/blank fill; identical
-// icons shared across more than three unrelated registrable domains are
-// dropped as CMS/template defaults (one university system sharing a mark
-// across its own campuses is fine). Curated slugs in uni-brand.ts are never
-// touched — hand curation always outranks collection.
+// Follow the university homepage’s icon links and save the source of each badge.
+// Run from apps/web with node scripts/collect-uni-icons.mjs
 
 /* global fetch, process, Buffer, URL, AbortSignal */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import sharp from 'sharp';
 
+import { CURATED_BRANDS, CURATED_LOGOS } from '../lib/uni-brand.ts';
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SEED_PATH = resolve(HERE, '../../../supabase/seed.sql');
-const BRAND_PATH = resolve(HERE, '../lib/uni-brand.ts');
 const OUT_DIR = resolve(HERE, '../public/uni-logos/bulk');
 const MANIFEST_PATH = resolve(HERE, '../lib/uni-logos-bulk.json');
 
@@ -36,8 +22,6 @@ const CONCURRENCY = 8;
 const FETCH_TIMEOUT_MS = 10000;
 const MAX_BODY_BYTES = 3 * 1024 * 1024;
 const TILE_PX = 64;
-// Favicons are designed to read at tiny sizes; badges render at 20–46px, so
-// a 32px source is acceptable (candidates are tried largest-first anyway).
 const MIN_SOURCE_PX = 32;
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -55,12 +39,6 @@ async function seedRows() {
   );
 }
 
-/** Slugs with hand-curated brands/logos — collection must not touch them. */
-async function curatedSlugs() {
-  const source = await readFile(BRAND_PATH, 'utf8');
-  return new Set([...source.matchAll(/^\s*'([a-z0-9-]+)':/gm)].map((match) => match[1]));
-}
-
 /** The university's most site-like domain: fewest labels, then shortest. */
 function webDomain(domains) {
   return [...domains].sort(
@@ -74,10 +52,19 @@ async function fetchWithLimit(url, accept) {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     headers: { 'user-agent': USER_AGENT, accept },
   });
-  if (!response.ok) throw new Error(`${response.status}`);
-  const body = Buffer.from(await response.arrayBuffer());
-  if (body.length > MAX_BODY_BYTES) throw new Error('body too large');
-  return { body, finalUrl: response.url || url };
+  if (!response.ok || Number(response.headers.get('content-length')) > MAX_BODY_BYTES) {
+    await response.body?.cancel();
+    throw new Error(`unusable response from ${url}`);
+  }
+  if (!response.body) throw new Error('empty response');
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of response.body) {
+    length += chunk.length;
+    if (length > MAX_BODY_BYTES) throw new Error('body too large');
+    chunks.push(chunk);
+  }
+  return { body: Buffer.concat(chunks), finalUrl: response.url || url };
 }
 
 /** Icon candidate URLs from the homepage's link tags, best first. */
@@ -123,7 +110,7 @@ function hostsFor(domain) {
 
 async function manifestIcons(manifestUrl) {
   try {
-    const { body } = await fetchWithLimit(
+    const { body, finalUrl } = await fetchWithLimit(
       manifestUrl,
       'application/manifest+json,application/json,*/*',
     );
@@ -134,7 +121,7 @@ async function manifestIcons(manifestUrl) {
         if (typeof icon?.src !== 'string') return null;
         try {
           const size = Number(String(icon.sizes ?? '192').match(/\d+/)?.[0] ?? 192);
-          return { url: new URL(icon.src, manifestUrl).href, size, kind: 'icon' };
+          return { url: new URL(icon.src, finalUrl).href, size, kind: 'icon' };
         } catch {
           return null;
         }
@@ -214,7 +201,7 @@ async function collectOne(university) {
     try {
       const icon = await fetchWithLimit(url, 'image/*,*/*');
       const processed = await processIcon(icon.body);
-      return { ...processed, source: url, domain };
+      return { ...processed, source: icon.finalUrl, domain };
     } catch {
       // try the next candidate
     }
@@ -222,24 +209,24 @@ async function collectOne(university) {
   throw new Error(lastError);
 }
 
-/** Registrable-ish domain (last two labels) for the generic-icon heuristic. */
-const registrable = (domain) => domain.split('.').slice(-2).join('.');
+// Keep separate UK institutions distinct when rejecting generic CMS icons.
+const institutionDomain = (domain) =>
+  domain
+    .split('.')
+    .slice(domain.endsWith('.ac.uk') ? -3 : -2)
+    .join('.');
 
 async function loadExistingManifest() {
-  try {
-    const parsed = JSON.parse(await readFile(MANIFEST_PATH, 'utf8'));
-    return parsed.icons && typeof parsed.icons === 'object' ? parsed.icons : {};
-  } catch {
-    return {};
+  const { icons } = JSON.parse(await readFile(MANIFEST_PATH, 'utf8'));
+  if (!icons || typeof icons !== 'object' || Array.isArray(icons)) {
+    throw new Error('Invalid university logo manifest');
   }
+  return icons;
 }
 
 async function main() {
-  const [rows, curated, existing] = await Promise.all([
-    seedRows(),
-    curatedSlugs(),
-    loadExistingManifest(),
-  ]);
+  const [rows, existing] = await Promise.all([seedRows(), loadExistingManifest()]);
+  const curated = new Set([...Object.keys(CURATED_BRANDS), ...Object.keys(CURATED_LOGOS)]);
   const force = process.env.FORCE === '1';
   let targets = rows.filter((row) => !curated.has(row.slug));
   if (!force) {
@@ -278,7 +265,7 @@ async function main() {
   for (const [slug, icon] of collected) {
     const hash = createHash('sha1').update(icon.tile).digest('hex');
     const group = byHash.get(hash) ?? [];
-    group.push({ slug, domain: registrable(icon.domain) });
+    group.push({ slug, domain: institutionDomain(icon.domain) });
     byHash.set(hash, group);
   }
   let generic = 0;
@@ -307,16 +294,15 @@ async function main() {
     .sort()) {
     ordered[slug] = manifest[slug];
   }
+  const temp = `${MANIFEST_PATH}.${process.pid}.tmp`;
   await writeFile(
-    MANIFEST_PATH,
+    temp,
     `${JSON.stringify({ collectedAt: new Date().toISOString().slice(0, 10), icons: ordered }, null, 2)}\n`,
   );
-  await writeFile('/tmp/uni-icon-failures.txt', failures.sort().join('\n'));
-
-  const files = await readdir(OUT_DIR);
+  await rename(temp, MANIFEST_PATH);
+  if (failures.length) process.stderr.write(failures.sort().join('\n') + '\n');
   process.stderr.write(
-    `Done: ${Object.keys(ordered).length} icons in manifest (${collected.size} new, ${generic} dropped as generic), ` +
-      `${failures.length} still without a usable icon (see /tmp/uni-icon-failures.txt); ${files.length} files on disk\n`,
+    `${Object.keys(ordered).length} icons, ${generic} generic marks skipped, ${failures.length} failed\n`,
   );
 }
 

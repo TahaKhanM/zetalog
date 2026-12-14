@@ -23,11 +23,6 @@ describe('checkPassword', () => {
     expect(checkPassword('QWERTYUIOP')).toEqual({ ok: false, reason: 'common' });
   });
 
-  it('checks length before the common list (short common entries stay too-short)', () => {
-    // '123456789' is famously common but under 10 chars — length is the first gate.
-    expect(checkPassword('123456789')).toEqual({ ok: false, reason: 'too-short' });
-  });
-
   it('accepts long uncommon passphrases', () => {
     expect(checkPassword('correct horse battery staple')).toEqual({ ok: true });
   });

@@ -52,7 +52,8 @@ export function LinkHandoff(): React.JSX.Element {
   function begin(): void {
     // The content script separately requires a trusted click on this element
     // before it may open Chrome Identity. This handler only updates page UI.
-    setPhase('waiting');
+    // An unconfirmed installation may never answer. Keep the retry available.
+    if (phase !== 'missing') setPhase('waiting');
   }
 
   if (phase === 'linked') {
@@ -61,7 +62,7 @@ export function LinkHandoff(): React.JSX.Element {
         <p className="auth-sent__title num">Linked</p>
         <p className="meta">
           {syncPending
-            ? 'Extension and website signed in. Saved scores are queued and will retry automatically.'
+            ? 'You’re signed in. Open the extension to check which scores still need to sync.'
             : 'Extension and website signed in. New games sync automatically. You can close this tab.'}
         </p>
         <p style={{ marginTop: '1.25rem' }}>

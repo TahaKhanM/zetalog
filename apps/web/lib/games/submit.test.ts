@@ -61,9 +61,9 @@ function makePort(over: PortOverrides = {}): {
   insertSpy: ReturnType<typeof vi.fn>;
 } {
   const inserted: GameToInsert[] = [];
-  const countSpy = vi.fn(async () => Promise.resolve(over.recentCount ?? 0));
-  const scoresSpy = vi.fn(async () => Promise.resolve(over.acceptedScores ?? []));
-  const insertSpy = vi.fn(async (game: GameToInsert) => {
+  const countSpy = vi.fn(() => Promise.resolve(over.recentCount ?? 0));
+  const scoresSpy = vi.fn(() => Promise.resolve(over.acceptedScores ?? []));
+  const insertSpy = vi.fn((game: GameToInsert) => {
     inserted.push(game);
     return Promise.resolve(
       over.persist?.(game) ?? { id: 'row-1', outcome: game.status, serverScore: game.serverScore },
@@ -124,6 +124,17 @@ describe('submitGame — gating', () => {
     });
     expect(countSpy).not.toHaveBeenCalled();
     expect(scoresSpy).not.toHaveBeenCalled();
+    expect(insertSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns a concurrent duplicate that claimed the last available slot', async () => {
+    const { port, insertSpy } = makePort({ recentCount: RATE_LIMIT_MAX });
+    const existing = { id: 'existing', outcome: 'accepted' as const, serverScore: 3 };
+    port.findExistingGame = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(existing);
+    expect(await submitGame(record(), USER_ID, NOW_MS, port)).toEqual({
+      status: 201,
+      body: existing,
+    });
     expect(insertSpy).not.toHaveBeenCalled();
   });
 
@@ -200,10 +211,10 @@ describe('submitGame — judging and persistence', () => {
   });
 
   it('quarantines an implausible personal-best jump using history', async () => {
-    const { port } = makePort({ acceptedScores: Array.from({ length: 10 }, () => 5) });
-    // A clean stream scoring 3 is not a jump; craft a high clean score instead.
+    const { port, inserted } = makePort({ acceptedScores: Array.from({ length: 10 }, () => 5) });
     const big = record({ events: cleanEvents(40), claimedScore: 40 });
     const result = await submitGame(big, USER_ID, NOW_MS, port);
+    expect(inserted[0]?.validation.historyFlag).toBe('pb-jump');
     expect(result.body).toMatchObject({ outcome: 'quarantined' });
   });
 

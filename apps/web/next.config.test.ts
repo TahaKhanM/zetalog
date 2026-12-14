@@ -45,6 +45,7 @@ describe('security and canonical-host config', () => {
   it('keeps zero-env builds valid and rejects unsafe proxy destinations', () => {
     expect(supabaseProxyDestination(undefined)).toBeNull();
     expect(supabaseProxyDestination('')).toBeNull();
+    expect(supabaseProxyDestination('https://project.supabase.co/rest/')).toBeNull();
     expect(supabaseProxyDestination('javascript:alert(1)')).toBeNull();
     expect(supabaseProxyDestination('not a URL')).toBeNull();
   });

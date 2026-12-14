@@ -33,18 +33,30 @@ vi.mock('./ThemeToggle', () => ({
 }));
 
 import { HeaderNav } from './HeaderNav';
+import { ViewerProvider } from './ViewerProvider';
+
+async function focus(): Promise<void> {
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+    await Promise.resolve();
+  });
+}
 
 describe('HeaderNav', () => {
   let container: HTMLDivElement;
   let root: Root;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     auth.session = null;
     auth.getSession.mockImplementation(() => Promise.resolve({ data: { session: auth.session } }));
     auth.maybeSingle.mockResolvedValue({ data: { display_name: 'Taylor' } });
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    await act(async () => {
+      root.render(createElement(ViewerProvider, { children: createElement(HeaderNav) }));
+      await Promise.resolve();
+    });
   });
 
   afterEach(() => {
@@ -56,21 +68,32 @@ describe('HeaderNav', () => {
   });
 
   it('refreshes its website session after an extension auth window closes', async () => {
-    act(() => {
-      root.render(createElement(HeaderNav));
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
     expect(container.querySelector('.nav__signin')?.textContent).toBe('Sign in');
 
     auth.session = { user: { id: 'user-1' } };
-    await act(async () => {
-      window.dispatchEvent(new Event('focus'));
-      await Promise.resolve();
-    });
+    await focus();
 
     expect(container.querySelector('.auth-chip__name')?.textContent).toBe('Taylor');
     expect(auth.getSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a pending profile read after sign-out', async () => {
+    let complete!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    auth.session = { user: { id: 'user-1' } };
+    auth.maybeSingle.mockReturnValueOnce(
+      pending.then(() => ({ data: { display_name: 'Taylor' } })),
+    );
+    await focus();
+
+    auth.session = null;
+    await focus();
+    await act(async () => {
+      complete();
+      await pending;
+    });
+    expect(container.querySelector('.nav__signin')?.textContent).toBe('Sign in');
   });
 });

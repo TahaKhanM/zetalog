@@ -4,11 +4,8 @@ import { relativeTime } from '../lib/format.js';
 import type { GraphMode, TrendPoint } from '../lib/stats.js';
 
 interface AdaptiveTrendProps {
-  /** Rendering mode from `graphMode(count)`. */
   readonly mode: GraphMode;
-  /** Kept scores for the selected config, ascending in time. */
   readonly series: readonly TrendPoint[];
-  /** Wall-clock reference for relative times in list mode. */
   readonly nowMs: number;
 }
 
@@ -25,16 +22,19 @@ interface Plot {
   readonly max: number;
 }
 
-/** Map a score series into SVG geometry within a padded box (steel-blue line + area). */
 function plot(series: readonly TrendPoint[], width: number, height: number, pad: number): Plot {
-  const scores = series.map((point) => point.score);
-  const min = Math.min(...scores);
-  const max = Math.max(...scores);
-  const span = max - min || 1;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const { score } of series) {
+    min = Math.min(min, score);
+    max = Math.max(max, score);
+  }
+  const span = max - min;
   const count = series.length;
   const xAt = (i: number): number =>
     count === 1 ? width / 2 : (i / (count - 1)) * (width - pad * 2) + pad;
-  const yAt = (score: number): number => height - pad - ((score - min) / span) * (height - pad * 2);
+  const yAt = (score: number): number =>
+    span === 0 ? height / 2 : height - pad - ((score - min) / span) * (height - pad * 2);
 
   const dots = series.map((point, i) => ({ x: xAt(i), y: yAt(point.score) }));
   const line = dots
@@ -44,18 +44,13 @@ function plot(series: readonly TrendPoint[], width: number, height: number, pad:
   return { line, area, dots, min, max };
 }
 
-/**
- * The adaptive trend graph: a recent-scores list under 5 games, a
- * sparkline at 5–19, and a full line chart at 20+. Steel-blue strokes, mono
- * axis numerals, no gridline clutter.
- */
 export function AdaptiveTrend(props: AdaptiveTrendProps): JSX.Element {
   const { mode, series, nowMs } = props;
 
+  if (series.length === 0) {
+    return <p className="zl-trend__empty">No games on this configuration yet.</p>;
+  }
   if (mode === 'list') {
-    if (series.length === 0) {
-      return <p className="zl-trend__empty">No games on this configuration yet.</p>;
-    }
     const recentFirst = [...series].reverse();
     return (
       <div className="zl-trend__list" data-testid="trend-list">

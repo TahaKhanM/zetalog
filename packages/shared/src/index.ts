@@ -1,7 +1,8 @@
-export { palette, color, typography, type PaletteColor } from './tokens';
+export { palette, typography } from './tokens';
 export {
   MAX_GAME_DURATION_SECONDS,
   MAX_GAME_EVENTS,
+  MAX_INPUT_LENGTH,
   MAX_OPERAND_ABS,
   MAX_PLAYED_MS,
   MAX_PROBLEM_TEXT_LENGTH,

@@ -12,17 +12,9 @@ import {
 } from '../lib/messages.js';
 import { startCapture } from '../lib/wiring.js';
 
-/**
- * Thin wiring only. Runs solely on arithmetic.zetamac.com — the
- * match pattern is the origin guard (invariant 8) — and only on `/game` pages.
- * All logic lives in the tested lib/ modules; this file just injects the real
- * clock/uuid and the storage repository.
- */
 export default defineContentScript({
   matches: ['https://arithmetic.zetamac.com/*'],
-  // Open the background channel at document start. This gives the MV3 worker
-  // the page parse interval to attach before a player can answer and navigate.
-  // Capture itself waits for the parsed game DOM below.
+  // Give Chrome time to start the worker while the game page loads.
   runAt: 'document_start',
   main() {
     if (!/^\/game\/?$/.test(window.location.pathname)) return;
@@ -84,18 +76,13 @@ export default defineContentScript({
         try {
           connectCapturePort();
         } catch {
-          // The storage-health badge will expose a persistent worker failure.
+          // Retain the queue for the next checkpoint.
         }
         return;
       }
       flushCaptures(capturePort);
     }
 
-    // Open the channel while the game page is still stable, rather than at the
-    // first checkpoint. `runtime.connect()` is synchronous, but the receiving
-    // worker is scheduled separately; opening it here gives the worker time to
-    // register the port before a player can answer and immediately navigate.
-    // A later checkpoint still reconnects if Chrome has discarded the port.
     try {
       connectCapturePort();
     } catch {
@@ -124,8 +111,6 @@ export default defineContentScript({
           onCheckpoint: (record) => {
             postCapture({ type: 'zl-checkpoint-game', record });
           },
-          // The background persists and queues the game before acknowledging it;
-          // a capture failure has no rankable score to sync.
           onGameComplete: (record) => {
             const bound: GameRecord =
               challenge === undefined ? record : { ...record, evidence: challenge };

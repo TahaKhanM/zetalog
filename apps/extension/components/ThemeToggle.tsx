@@ -1,11 +1,5 @@
 import { useEffect, useState, type JSX } from 'react';
 
-/**
- * The popup's light/dark switch, matching the site's sliding pill.
- * The OS preference is the default; a click pins `html[data-theme]` and
- * persists it in extension storage, which main.tsx re-applies before first paint.
- */
-
 export const THEME_STORAGE_KEY = 'zl-theme';
 
 type Theme = 'light' | 'dark';
@@ -14,16 +8,14 @@ function parseTheme(value: unknown): Theme | null {
   return value === 'light' || value === 'dark' ? value : null;
 }
 
-/**
- * Read the extension-wide preference, migrating the 1.0.0 popup-local value on
- * first use. The legacy value is removed only after the durable write lands,
- * so a transient storage failure cannot silently discard the user's choice.
- */
 export async function readThemePreference(): Promise<Theme | null> {
+  // Migrate the 1.0.0 local preference only after a successful storage read.
+  let canMigrate = false;
   try {
     const stored = await browser.storage.local.get(THEME_STORAGE_KEY);
     const current = parseTheme(stored[THEME_STORAGE_KEY]);
     if (current !== null) return current;
+    canMigrate = true;
   } catch {
     // A legacy popup preference may still be readable below.
   }
@@ -34,7 +26,7 @@ export async function readThemePreference(): Promise<Theme | null> {
   } catch {
     return null;
   }
-  if (legacy === null) return null;
+  if (legacy === null || !canMigrate) return legacy;
 
   try {
     await browser.storage.local.set({ [THEME_STORAGE_KEY]: legacy });
@@ -45,11 +37,15 @@ export async function readThemePreference(): Promise<Theme | null> {
   return legacy;
 }
 
-function effectiveTheme(stored: Theme | null): Theme {
-  if (stored === 'light' || stored === 'dark') return stored;
-  // matchMedia is absent in some test environments; default to light there.
+function systemTheme(): Theme {
   if (typeof window.matchMedia !== 'function') return 'light';
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+export async function applyInitialTheme(): Promise<void> {
+  const pinned = await readThemePreference();
+  document.documentElement.dataset.theme = pinned ?? systemTheme();
+  if (pinned === null) document.documentElement.dataset.followSystem = 'true';
 }
 
 function SunIcon(): JSX.Element {
@@ -80,22 +76,28 @@ function MoonIcon(): JSX.Element {
 }
 
 export function ThemeToggle(): JSX.Element {
-  const [theme, setTheme] = useState<Theme | null>(null);
+  const root = document.documentElement;
+  const [theme, setTheme] = useState<Theme>(() => parseTheme(root.dataset.theme) ?? systemTheme());
 
   useEffect(() => {
-    void readThemePreference()
-      .then((stored) => {
-        setTheme(effectiveTheme(stored));
-      })
-      .catch(() => {
-        setTheme(effectiveTheme(null));
-      });
-  }, []);
+    if (!root.dataset.followSystem) return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    function followSystem(): void {
+      if (!root.dataset.followSystem) return;
+      const next = systemTheme();
+      root.dataset.theme = next;
+      setTheme(next);
+    }
+    media.addEventListener('change', followSystem);
+    return () => {
+      media.removeEventListener('change', followSystem);
+    };
+  }, [root]);
 
   function toggle(): void {
-    if (theme === null) return;
+    delete root.dataset.followSystem;
     const next: Theme = theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
+    root.dataset.theme = next;
     void browser.storage.local.set({ [THEME_STORAGE_KEY]: next }).catch(() => {
       // Storage failure only loses persistence, never the switch itself.
     });
@@ -110,9 +112,8 @@ export function ThemeToggle(): JSX.Element {
       aria-label="Dark theme"
       title={theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'}
       className="zl-theme-toggle"
-      data-state={theme ?? 'unknown'}
+      data-state={theme}
       onClick={toggle}
-      disabled={theme === null}
     >
       <span className="zl-theme-toggle__icon zl-theme-toggle__icon--sun">
         <SunIcon />

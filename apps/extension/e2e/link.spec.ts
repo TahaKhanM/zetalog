@@ -6,13 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { chromium, expect, test, type BrowserContext, type Worker } from '@playwright/test';
 
-/**
- * Real browser-owned link flow. The local server implements the already
- * full-stack-tested OAuth contract, while this suite proves the otherwise
- * untested seam: popup click → chrome.identity.launchWebAuthFlow → S256 PKCE
- * exchange → background-owned credential storage → linked popup state.
- */
-
+// Exercise Chrome Identity and extension storage against a local PKCE endpoint.
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionRoot = path.resolve(dirname, '..');
 const extensionOutput = path.join(extensionRoot, '.output', 'chrome-mv3');
@@ -145,6 +139,7 @@ test.beforeAll(async () => {
     headless: false,
     args: [
       '--headless=new',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       `--disable-extensions-except=${extensionOutput}`,
       `--load-extension=${extensionOutput}`,
     ],
@@ -156,10 +151,7 @@ test.beforeAll(async () => {
 });
 
 test.beforeEach(async () => {
-  // One persistent context serves every run of this suite (CI repeats each
-  // test), and a successful link both sets the website session cookie and
-  // stores the extension credential. Start every run signed out and unlinked,
-  // or the replica skips the sign-in page this suite exists to exercise.
+  // Repeated runs share one Chrome profile. Start each run signed out.
   await context.clearCookies();
   await context.serviceWorkers()[0]?.evaluate(async () => {
     const extensionGlobal = globalThis as typeof globalThis & {

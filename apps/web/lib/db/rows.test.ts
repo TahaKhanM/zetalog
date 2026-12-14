@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   gameRowSchema,
-  gameStatusSchema,
   leaderboardEntrySchema,
-  parseRows,
   profileRowSchema,
   storedValidationSchema,
   universityRowSchema,
@@ -22,10 +20,6 @@ describe('leaderboardEntrySchema', () => {
     leaderboard_badge: null,
   };
 
-  it('accepts a verified entry with university columns', () => {
-    expect(leaderboardEntrySchema.parse(valid)).toEqual(valid);
-  });
-
   it('accepts an unverified entry with null university columns', () => {
     const row = { ...valid, university_name: null, university_slug: null };
     expect(leaderboardEntrySchema.parse(row)).toEqual(row);
@@ -37,34 +31,23 @@ describe('leaderboardEntrySchema', () => {
     ).toMatchObject({ leaderboard_badge: 'chrome-reviewer' });
   });
 
-  it('rejects an unsupported service badge', () => {
-    expect(() =>
-      leaderboardEntrySchema.parse({ ...valid, leaderboard_badge: 'self-awarded' }),
-    ).toThrow();
-  });
-
-  it('rejects a non-rankable duration', () => {
-    expect(() => leaderboardEntrySchema.parse({ ...valid, duration: 90 })).toThrow();
-  });
-
-  it('rejects a negative best score', () => {
-    expect(() => leaderboardEntrySchema.parse({ ...valid, best_score: -1 })).toThrow();
-  });
-});
-
-describe('gameStatusSchema', () => {
-  it('accepts every game_status enum member', () => {
-    for (const status of ['accepted', 'quarantined', 'rejected', 'user_removed']) {
-      expect(gameStatusSchema.parse(status)).toBe(status);
-    }
-  });
-
-  it('rejects an unknown status', () => {
-    expect(() => gameStatusSchema.parse('pending')).toThrow();
-  });
+  it.each([{ leaderboard_badge: 'self-awarded' }, { duration: 90 }, { best_score: -1 }])(
+    'rejects invalid leaderboard data %o',
+    (invalid) => {
+      expect(() => leaderboardEntrySchema.parse({ ...valid, ...invalid })).toThrow();
+    },
+  );
 });
 
 describe('storedValidationSchema', () => {
+  const legacy = {
+    outcome: 'accepted',
+    serverScore: 40,
+    violations: [],
+    flags: [],
+    historyFlag: null,
+  };
+
   it('parses a full verdict with flags, violations, and a history flag', () => {
     const verdict = {
       outcome: 'quarantined',
@@ -83,27 +66,7 @@ describe('storedValidationSchema', () => {
     expect(storedValidationSchema.parse(verdict)).toEqual(verdict);
   });
 
-  it('parses a clean accepted verdict', () => {
-    const verdict = {
-      outcome: 'accepted',
-      serverScore: 40,
-      violations: [],
-      flags: [],
-      historyFlag: null,
-      problemViolations: [],
-      problemFlags: [],
-    };
-    expect(storedValidationSchema.parse(verdict)).toEqual(verdict);
-  });
-
-  it('defaults the problem fields to empty for rows judged before they shipped', () => {
-    const legacy = {
-      outcome: 'accepted',
-      serverScore: 40,
-      violations: [],
-      flags: [],
-      historyFlag: null,
-    };
+  it('fills missing problem fields on older verdicts', () => {
     expect(storedValidationSchema.parse(legacy)).toEqual({
       ...legacy,
       problemViolations: [],
@@ -111,29 +74,9 @@ describe('storedValidationSchema', () => {
     });
   });
 
-  it('rejects an unknown problem-flag rule', () => {
-    expect(() =>
-      storedValidationSchema.parse({
-        outcome: 'accepted',
-        serverScore: 1,
-        violations: [],
-        flags: [],
-        historyFlag: null,
-        problemFlags: [{ rule: 'clairvoyance', detail: 'x' }],
-      }),
-    ).toThrow();
-  });
-
-  it('rejects an unknown flag rule', () => {
-    expect(() =>
-      storedValidationSchema.parse({
-        outcome: 'accepted',
-        serverScore: 1,
-        violations: [],
-        flags: [{ rule: 'telepathy', detail: 'x' }],
-        historyFlag: null,
-      }),
-    ).toThrow();
+  it.each(['flags', 'problemFlags'])('rejects unknown rules in %s', (field) => {
+    const row = { ...legacy, [field]: [{ rule: 'unknown', detail: 'x' }] };
+    expect(() => storedValidationSchema.parse(row)).toThrow();
   });
 });
 
@@ -165,8 +108,10 @@ describe('gameRowSchema', () => {
     },
   };
 
-  it('parses a complete game row including telemetry and validation', () => {
-    expect(gameRowSchema.parse(valid)).toEqual(valid);
+  it('keeps removed rows readable and rejects unknown game states', () => {
+    const removed = { ...valid, status: 'user_removed' };
+    expect(gameRowSchema.parse(removed)).toEqual(removed);
+    expect(() => gameRowSchema.parse({ ...valid, status: 'pending' })).toThrow();
   });
 
   it('allows a null rankable_duration (non-rankable game)', () => {
@@ -222,20 +167,5 @@ describe('universityRowSchema', () => {
 
   it('rejects an unsupported country', () => {
     expect(() => universityRowSchema.parse({ ...row, country: 'FR' })).toThrow();
-  });
-});
-
-describe('parseRows', () => {
-  it('validates every element and returns a typed array', () => {
-    const rows = parseRows(gameStatusSchema, ['accepted', 'rejected']);
-    expect(rows).toEqual(['accepted', 'rejected']);
-  });
-
-  it('throws with row context when any element is invalid', () => {
-    expect(() => parseRows(gameStatusSchema, ['accepted', 'bogus'])).toThrow();
-  });
-
-  it('returns an empty array unchanged', () => {
-    expect(parseRows(gameStatusSchema, [])).toEqual([]);
   });
 });

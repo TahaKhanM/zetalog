@@ -1,17 +1,13 @@
-/**
- * Return an in-app navigation target, or the signed-in default. Browser URL
- * parsing treats backslashes as path separators, so a prefix-only `/` check
- * would accidentally accept `/\\attacker.example` as an external redirect.
- */
-export function safeNext(value: string | string[] | undefined, fallback = '/me'): string {
+/** Check the final path too, since URL normalisation can expose a leading double slash. */
+export function safeNext(value: string | string[] | null | undefined, fallback = '/me'): string {
   const raw = Array.isArray(value) ? value[0] : value;
-  if (raw === undefined || raw.includes('\\')) return fallback;
+  if (!raw?.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return fallback;
 
   try {
     const origin = 'https://www.zetalog.co.uk';
-    const parsed = new URL(raw, origin);
-    if (parsed.origin !== origin || !raw.startsWith('/')) return fallback;
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    const { origin: target, pathname, search, hash } = new URL(raw, origin);
+    if (target !== origin || pathname.startsWith('//')) return fallback;
+    return `${pathname}${search}${hash}`;
   } catch {
     return fallback;
   }

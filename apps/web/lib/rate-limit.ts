@@ -1,16 +1,4 @@
-/**
- * Sliding-window rate limiter for the auth routes. Time is passed in by the
- * caller, so behaviour is fully deterministic under test.
- *
- * Scope trade-off, stated deliberately: state is in-memory and therefore
- * per-server-instance. On serverless that means the limit applies per warm
- * lambda, not globally — acceptable here because this is a first defence for
- * UX-shaped abuse (enumeration scraping, password stuffing) and GoTrue applies
- * its own authoritative per-IP limits behind us. A global limiter would need a
- * shared store, which this project does not otherwise require.
- */
-
-/** Configuration for one limiter instance. */
+/** Process-local sliding window. The shared database limit covers other instances. */
 export interface RateLimiterConfig {
   /** Max accepted hits per key inside any sliding window. */
   readonly limit: number;
@@ -35,34 +23,20 @@ export function createRateLimiter(config: RateLimiterConfig): RateLimiter {
   const maxKeys = config.maxKeys ?? 10_000;
   if (!Number.isSafeInteger(maxKeys) || maxKeys < 1)
     throw new Error('RateLimiterConfig.maxKeys must be a positive integer.');
-  const hits = new Map<string, { at: number[]; touchedAt: number }>();
-
-  function evictOldest(): void {
-    if (hits.size < maxKeys) return;
-    let oldestKey: string | undefined;
-    let oldestAt = Number.POSITIVE_INFINITY;
-    for (const [key, value] of hits) {
-      if (value.touchedAt < oldestAt) {
-        oldestKey = key;
-        oldestAt = value.touchedAt;
-      }
-    }
-    if (oldestKey !== undefined) hits.delete(oldestKey);
-  }
-
+  // Reinserting a key keeps the least recently used entry first, even on ties.
+  const hits = new Map<string, number[]>();
   return {
     check(key, nowMs) {
       const cutoff = nowMs - config.windowMs;
-      const existing = hits.get(key);
-      if (existing === undefined) evictOldest();
-      const kept = (existing?.at ?? []).filter((at) => at > cutoff);
-      if (kept.length >= config.limit) {
-        // Still store the pruned list so stale entries do not accumulate.
-        hits.set(key, { at: kept, touchedAt: nowMs });
-        return false;
+      const recent = hits.get(key)?.filter((at) => at > cutoff) ?? [];
+      hits.delete(key);
+      if (hits.size >= maxKeys) {
+        const oldest = hits.keys().next();
+        if (!oldest.done) hits.delete(oldest.value);
       }
-      kept.push(nowMs);
-      hits.set(key, { at: kept, touchedAt: nowMs });
+      hits.set(key, recent);
+      if (recent.length >= config.limit) return false;
+      recent.push(nowMs);
       return true;
     },
   };

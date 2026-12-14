@@ -1,24 +1,23 @@
 import { describe, expect, it } from 'vitest';
 
+import { PB_JUMP_MIN_HISTORY } from '@zetalog/shared';
+import { createSubmitPort } from '../games/port';
 import type { Db } from '../supabase/database';
 
 import {
   getLeaderboard,
   getOwnGames,
-  getOwnGamesPage,
+  getPersonalBests,
+  OWN_HISTORY_LIMIT,
   getProfile,
   getQuarantineQueue,
   getUniversityBySlug,
   getUniversityOptions,
 } from './queries';
 
-/**
- * A structural stub of the tiny slice of the Supabase query builder these read
- * functions touch. Records the calls so filters can be asserted, and resolves
- * to a canned PostgREST response per table.
- */
 interface Response {
   readonly data: unknown;
+  readonly count?: number;
   readonly error: { readonly message: string } | null;
 }
 interface Call {
@@ -28,44 +27,29 @@ interface Call {
 interface Builder extends PromiseLike<Response> {
   select(...args: unknown[]): Builder;
   eq(...args: unknown[]): Builder;
+  gt(...args: unknown[]): Builder;
   not(...args: unknown[]): Builder;
   order(...args: unknown[]): Builder;
   limit(...args: unknown[]): Builder;
-  range(...args: unknown[]): Builder;
   maybeSingle(): PromiseLike<Response>;
 }
 
 function makeBuilder(response: Response, calls: Call[]): Builder {
   const promise = Promise.resolve(response);
+  const record =
+    (method: string) =>
+    (...args: unknown[]): Builder => {
+      calls.push({ method, args });
+      return builder;
+    };
   const builder: Builder = {
-    select(...args) {
-      calls.push({ method: 'select', args });
-      return builder;
-    },
-    eq(...args) {
-      calls.push({ method: 'eq', args });
-      return builder;
-    },
-    not(...args) {
-      calls.push({ method: 'not', args });
-      return builder;
-    },
-    order(...args) {
-      calls.push({ method: 'order', args });
-      return builder;
-    },
-    limit(...args) {
-      calls.push({ method: 'limit', args });
-      return builder;
-    },
-    range(...args) {
-      calls.push({ method: 'range', args });
-      return builder;
-    },
-    maybeSingle() {
-      calls.push({ method: 'maybeSingle', args: [] });
-      return promise;
-    },
+    select: record('select'),
+    eq: record('eq'),
+    gt: record('gt'),
+    not: record('not'),
+    order: record('order'),
+    limit: record('limit'),
+    maybeSingle: record('maybeSingle'),
     then: promise.then.bind(promise),
   };
   return builder;
@@ -94,6 +78,17 @@ const entry = (over: Record<string, unknown>): Record<string, unknown> => ({
   university_slug: null,
   leaderboard_badge: null,
   ...over,
+});
+
+describe('personal best review', () => {
+  it('asks for the highest accepted scores before PostgREST limits the result', async () => {
+    const { client, calls } = makeClient({ games: { data: [{ server_score: 98 }], error: null } });
+    expect(await createSubmitPort(client).getAcceptedScores('player', 60)).toEqual([98]);
+    expect(calls).toContainEqual({ method: 'eq', args: ['rankable_duration', 60] });
+    expect(calls).toContainEqual({ method: 'eq', args: ['status', 'accepted'] });
+    expect(calls).toContainEqual({ method: 'order', args: ['server_score', { ascending: false }] });
+    expect(calls).toContainEqual({ method: 'limit', args: [PB_JUMP_MIN_HISTORY] });
+  });
 });
 
 describe('getLeaderboard', () => {
@@ -132,25 +127,19 @@ describe('getLeaderboard', () => {
 });
 
 describe('getUniversityOptions', () => {
-  it('deduplicates by slug and sorts by name', async () => {
-    const { client } = makeClient({
-      leaderboard_entries: {
-        data: [
-          { university_slug: 'university-of-oxford', university_name: 'University of Oxford' },
-          { university_slug: 'university-of-oxford', university_name: 'University of Oxford' },
-          {
-            university_slug: 'imperial-college-london',
-            university_name: 'Imperial College London',
-          },
-        ],
-        error: null,
-      },
-    });
-    const options = await getUniversityOptions(client);
-    expect(options).toEqual([
-      { slug: 'imperial-college-london', name: 'Imperial College London' },
-      { slug: 'university-of-oxford', name: 'University of Oxford' },
+  it('continues after a page of duplicate slugs and sorts by name', async () => {
+    const oxford = { university_slug: 'oxford', university_name: 'University of Oxford' };
+    const leeds = { university_slug: 'leeds', university_name: 'West Leeds' };
+    const pages = [Array.from({ length: 1000 }, () => leeds), [oxford]];
+    const calls: Call[] = [];
+    const client = {
+      from: () => makeBuilder({ data: pages.shift() ?? [], error: null }, calls),
+    } as unknown as Db;
+    expect(await getUniversityOptions(client)).toEqual([
+      { slug: 'oxford', name: 'University of Oxford' },
+      { slug: 'leeds', name: 'West Leeds' },
     ]);
+    expect(calls).toContainEqual({ method: 'gt', args: ['university_slug', 'leeds'] });
   });
 });
 
@@ -197,14 +186,33 @@ describe('getOwnGames', () => {
     expect(calls).toContainEqual({ method: 'limit', args: [1000] });
   });
 
-  it('provides a bounded history-page query', async () => {
-    const { client, calls } = makeClient({ games: { data: [], error: null } });
-    const page = await getOwnGamesPage(client, '11111111-1111-4111-8111-111111111111', {
-      offset: 20,
-      limit: 25,
+  it('avoids another query when history fits in one page', async () => {
+    const { client, calls } = makeClient({});
+    expect(await getPersonalBests(client, 'player', [])).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('includes earlier records when the dashboard history is full', async () => {
+    const { client, calls } = makeClient({
+      games: { data: [{ server_score: 98 }], count: 1357, error: null },
     });
-    expect(page).toEqual({ items: [], nextOffset: null });
-    expect(calls).toContainEqual({ method: 'range', args: [20, 45] });
+    const recent = Array.from({ length: OWN_HISTORY_LIMIT }, () => ({
+      clientGameId: 'id',
+      playedAt: '2026-07-20',
+      fingerprint: 'fp',
+      duration: 120 as const,
+      score: 41,
+      status: 'accepted' as const,
+      reasons: [],
+    }));
+    expect(await getPersonalBests(client, 'player', recent)).toEqual(
+      [120, 60, 30].map((duration) => ({ duration, best: 98, count: 1357 })),
+    );
+    expect(calls).toContainEqual({ method: 'select', args: ['server_score', { count: 'exact' }] });
+    expect(calls).toContainEqual({ method: 'eq', args: ['user_id', 'player'] });
+    expect(calls).toContainEqual({ method: 'eq', args: ['status', 'accepted'] });
+    expect(calls).toContainEqual({ method: 'order', args: ['server_score', { ascending: false }] });
+    expect(calls).toContainEqual({ method: 'limit', args: [1] });
   });
 });
 

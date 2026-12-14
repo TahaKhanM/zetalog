@@ -14,13 +14,6 @@ import { EMAIL_DAILY_CAP, MAX_REQUESTS_PER_HOUR, handleVerifyRequest } from './h
 
 export const dynamic = 'force-dynamic';
 
-/**
- * `POST /api/verify/request` — start uni-email verification. Sends a
- * 6-digit code via the email module (never Supabase's sender). Core logic
- * lives in {@link handleVerifyRequest}; this file wires real ports.
- */
-
-/** The verification email, rendered through the shared branded template. */
 function renderVerificationEmail(code: string): { subject: string; html: string; text: string } {
   const { html, text } = brandedCodeEmail({
     heading: 'Verify your university email',
@@ -42,13 +35,14 @@ export async function POST(request: Request): Promise<Response> {
   return handleVerifyRequest(request, {
     authenticate: async () => userIdFromCookies(await createClient()),
     resolveIdentifier: createIdentifierResolver(service),
-    listUniversitiesByDomains: async (domains) => {
+    hasUniversityDomain: async (domains) => {
       const { data, error } = await service
         .from('universities')
-        .select('id, domains')
-        .overlaps('domains', [...domains]);
-      if (error !== null) throw new Error(`listUniversitiesByDomains: ${error.message}`);
-      return z.array(z.object({ id: z.string(), domains: z.array(z.string()) })).parse(data);
+        .select('id')
+        .overlaps('domains', domains)
+        .limit(1);
+      if (error !== null) throw new Error(`hasUniversityDomain: ${error.message}`);
+      return data.length > 0;
     },
     reserveVerification: async ({ userId, email, codeHash, expiresAtMs: expires }) => {
       const { data, error } = await service.rpc('reserve_uni_verification', {

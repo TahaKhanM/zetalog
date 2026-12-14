@@ -1,17 +1,6 @@
 import { palette } from '@zetalog/shared';
 
-/**
- * The branded transactional email: a code-only message in the ZetaLog design
- * language. Email clients cannot load our fonts
- * or CSS variables, so brand colours are imported from the shared tokens and
- * tints are computed here — no palette hex is hand-written in this module.
- *
- * Deliverability rules this template enforces by construction:
- * - zero links (a sender/link domain mismatch is what got the old magic-link
- *   email quarantined as phishing; a linkless email gives filters nothing),
- * - no images, no scripts, no external requests of any kind,
- * - a hidden preheader so the code shows in inbox preview lines.
- */
+// Code emails use inline colours and a hidden inbox preview, with no links or remote assets.
 
 /** Blend `hex` toward `base`, returning a lowercase hex. */
 export function mixHex(hex: string, base: string, weight: number): string {
@@ -123,16 +112,7 @@ export interface AuthEmailTemplate {
   readonly html: string;
 }
 
-/**
- * The Supabase auth email templates (Dashboard → Authentication → Email
- * Templates), rendered from the same branded layout with GoTrue's
- * `{{ .Token }}` placeholder as the code. Two artifacts are generated from
- * this function and tests keep them byte-identical — regenerate BOTH whenever
- * the layout or copy changes:
- * - `docs/ops/auth-email-templates.md` (the owner's dashboard paste source),
- * - `supabase/templates/*.html` (the local stack's GoTrue templates, wired in
- *   `supabase/config.toml`, so the full-stack e2e sees production emails).
- */
+// Tests compare these subjects and bodies against supabase/config.toml and templates/.
 export function authEmailTemplates(): readonly AuthEmailTemplate[] {
   const token = '{{ .Token }}';
   const signIn = brandedCodeEmail({

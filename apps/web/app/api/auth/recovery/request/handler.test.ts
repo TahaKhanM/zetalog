@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { IdentifierMatch } from '@/lib/auth-modes';
 
-import { handleRecoveryRequest, type RecoveryRequestDeps } from './handler';
+import { handleRecoveryRequest, type RecoveryRequestDeps } from '../handler';
 
 const aliasMatch: IdentifierMatch = {
   userId: '11111111-1111-4111-8111-111111111111',
@@ -25,10 +25,10 @@ function request(identifier: unknown): Request {
 
 function deps(over: Partial<RecoveryRequestDeps> = {}): RecoveryRequestDeps {
   return {
-    allowIp: vi.fn(async () => Promise.resolve(true)),
-    resolveIdentifier: vi.fn(async () => Promise.resolve(null)),
-    allowRecipient: vi.fn(async () => Promise.resolve(true)),
-    send: vi.fn(async () => Promise.resolve({ error: null })),
+    allowIp: vi.fn(() => Promise.resolve(true)),
+    resolveIdentifier: vi.fn(() => Promise.resolve(null)),
+    allowRecipient: vi.fn(() => Promise.resolve(true)),
+    send: vi.fn(() => Promise.resolve({ error: null })),
     ...over,
   };
 }
@@ -38,7 +38,7 @@ describe('handleRecoveryRequest', () => {
     const resolveIdentifier = vi.fn();
     const response = await handleRecoveryRequest(
       request('student@example.com'),
-      deps({ allowIp: vi.fn(async () => Promise.resolve(false)), resolveIdentifier }),
+      deps({ allowIp: vi.fn(() => Promise.resolve(false)), resolveIdentifier }),
     );
     expect(response.status).toBe(429);
     expect(resolveIdentifier).not.toHaveBeenCalled();
@@ -50,12 +50,12 @@ describe('handleRecoveryRequest', () => {
   });
 
   it('resolves an alias and rate-limits/sends against its primary address', async () => {
-    const allowRecipient = vi.fn(async () => Promise.resolve(true));
-    const send = vi.fn(async () => Promise.resolve({ error: null }));
+    const allowRecipient = vi.fn(() => Promise.resolve(true));
+    const send = vi.fn(() => Promise.resolve({ error: null }));
     const response = await handleRecoveryRequest(
       request('ALIAS@EXAMPLE.COM'),
       deps({
-        resolveIdentifier: vi.fn(async () => Promise.resolve(aliasMatch)),
+        resolveIdentifier: vi.fn(() => Promise.resolve(aliasMatch)),
         allowRecipient,
         send,
       }),
@@ -69,7 +69,7 @@ describe('handleRecoveryRequest', () => {
     const send = vi.fn();
     const response = await handleRecoveryRequest(
       request('student@example.com'),
-      deps({ allowRecipient: vi.fn(async () => Promise.resolve(false)), send }),
+      deps({ allowRecipient: vi.fn(() => Promise.resolve(false)), send }),
     );
     expect(response.status).toBe(429);
     expect(send).not.toHaveBeenCalled();
@@ -78,7 +78,7 @@ describe('handleRecoveryRequest', () => {
   it('does not enumerate unknown addresses or ordinary delivery failures', async () => {
     const response = await handleRecoveryRequest(
       request('unknown@example.com'),
-      deps({ send: vi.fn(async () => Promise.resolve({ error: { status: 500 } })) }),
+      deps({ send: vi.fn(() => Promise.resolve({ error: { status: 500 } })) }),
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
@@ -87,7 +87,7 @@ describe('handleRecoveryRequest', () => {
   it('preserves provider rate limits', async () => {
     const response = await handleRecoveryRequest(
       request('student@example.com'),
-      deps({ send: vi.fn(async () => Promise.resolve({ error: { status: 429 } })) }),
+      deps({ send: vi.fn(() => Promise.resolve({ error: { status: 429 } })) }),
     );
     expect(response.status).toBe(429);
   });

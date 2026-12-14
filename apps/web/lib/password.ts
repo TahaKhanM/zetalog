@@ -1,25 +1,7 @@
-/**
- * Pure password policy + strength hinting for the auth flows (sign-up and
- * recovery). No dependencies, no I/O, and — deliberately — no logging: a
- * password value must never reach a log, error detail, test snapshot, or
- * telemetry event anywhere in this codebase.
- *
- * Policy: at least {@link MIN_PASSWORD_LENGTH} characters and not in the small
- * embedded common-password list. The list only carries entries the length gate
- * cannot already reject (≥ 10 chars), which keeps it tiny with zero loss of
- * coverage — a deliberate no-new-dependencies trade-off versus shipping a
- * full breach corpus.
- */
-
 /** Minimum password length — MUST match the GoTrue dashboard setting (10). */
 export const MIN_PASSWORD_LENGTH = 10;
 
-/**
- * Frequently-used passwords of ≥ 10 characters (top entries of public breach
- * corpora, keyboard walks, and pop-culture staples), stored lowercase for
- * case-insensitive lookup. Shorter favourites ("123456", "qwerty") are
- * already unrepresentable under the length gate.
- */
+// Lowercase entries only. Shorter passwords already fail the length check.
 export const COMMON_PASSWORDS: ReadonlySet<string> = new Set([
   '1234567890',
   '12345678910',
@@ -112,11 +94,7 @@ function characterClasses(password: string): number {
   return classes;
 }
 
-/**
- * Score a candidate for the live meter. A policy failure is always score 0
- * with the failure named; passing passwords climb with length and character
- * variety. Purely heuristic — the policy above is the only hard gate.
- */
+// Strength is a hint. Only checkPassword enforces policy.
 export function passwordStrength(password: string): PasswordStrength {
   const policy = checkPassword(password);
   if (!policy.ok) {

@@ -2,24 +2,16 @@ import { RANKABLE_DURATIONS } from '@zetalog/shared';
 import type { JSX } from 'react';
 
 import { relativeTime } from '../lib/format.js';
-import type { PersonalBests } from '../lib/stats.js';
-import { fingerprintLabel } from '../lib/stats.js';
+import { fingerprintLabel, type PersonalBests } from '../lib/stats.js';
 import type { StoredGame } from '../lib/store.js';
 
 interface HeroProps {
-  /** Most recent kept game, or null when nothing has been recorded yet. */
   readonly latest: StoredGame | null;
-  /** True when {@link latest} set a new personal best for its duration. */
   readonly isNewPersonalBest: boolean;
   readonly bests: PersonalBests;
-  /** Wall-clock reference for the relative-time label. */
   readonly nowMs: number;
 }
 
-/**
- * The hero: the latest kept score in mono tabular numerals (red on a new PB),
- * its config + relative time, and the per-duration personal-best row. Numerals are the visual hero of the screen.
- */
 export function Hero(props: HeroProps): JSX.Element {
   const { latest, isNewPersonalBest, bests, nowMs } = props;
 

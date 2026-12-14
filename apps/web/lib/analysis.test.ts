@@ -56,6 +56,23 @@ describe('buildAnalysis', () => {
     expect(analysis?.problemsAnalysed).toBe(2);
   });
 
+  it('counts only games with usable solves when older telemetry has expired', () => {
+    const result = buildAnalysis([
+      row([]),
+      row(solveEvents('9 + 3', 9, 1200)),
+      row(solveEvents('2 + 5', 7, 1000)),
+    ]);
+    expect(result?.gamesAnalysed).toBe(1);
+    expect(result?.problemsAnalysed).toBe(1);
+  });
+
+  it('does not describe the only sampled skill as a weakness', () => {
+    const rows = Array.from({ length: WEAK_SPOT_MIN_SOLVED }, () =>
+      row(solveEvents('2 + 5', 7, 1000)),
+    );
+    expect(buildAnalysis(rows)?.weakSpots).toEqual([]);
+  });
+
   it('reports per-operation medians with display symbols and time shares', () => {
     const analysis = buildAnalysis([
       row([

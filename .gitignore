@@ -13,15 +13,19 @@ dist/
 .next/
 .turbo/
 *.tsbuildinfo
+apps/web/next-env.d.ts
 
 # Test artifacts
 coverage/
 test-results/
 playwright-report/
+.playwright-mcp/
 .last-run.json
 
 # Deployment
 .vercel/
+supabase/.branches/
+supabase/.temp/
 
 # Editor and OS
 .DS_Store
@@ -30,3 +34,4 @@ Thumbs.db
 .vscode/
 *.log
 .seed-session.json
+docs/store/assets/

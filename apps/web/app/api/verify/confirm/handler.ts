@@ -1,17 +1,10 @@
 import { z } from 'zod';
 
-import { apiError, apiJson, readJsonBody } from '@/lib/http';
+import { apiError, apiJson, readJsonBody, jsonBodyError } from '@/lib/http';
 import { hashCode } from '@/lib/verification';
-
-/**
- * The testable core of `POST /api/verify/confirm`: find the latest
- * pending code, adjudicate the submitted digits (constant-time, attempt-capped,
- * expiry-aware), and on success stamp the profile's university.
- */
 
 const bodySchema = z.object({ code: z.string().regex(/^\d{6}$/) });
 
-/** A pending verification, resolved from the database. */
 export type ConfirmVerificationResult =
   | { readonly status: 'ok'; readonly university: { readonly name: string; readonly slug: string } }
   | { readonly status: 'incorrect'; readonly attemptsRemaining: number }
@@ -20,10 +13,8 @@ export type ConfirmVerificationResult =
         'expired' | 'locked' | 'no-pending' | 'unknown-university' | 'alias-conflict';
     };
 
-/** Injected dependencies for the core handler. */
 export interface VerifyConfirmDeps {
   authenticate: () => Promise<string | null>;
-  /** Atomic database transition: locks/consumes the OTP and applies the alias + badge. */
   confirmVerification: (input: {
     userId: string;
     codeHash: string;
@@ -42,12 +33,7 @@ export async function handleVerifyConfirm(
   }
 
   const body = await readJsonBody(request);
-  if (!body.ok && body.reason === 'payload-too-large') {
-    return apiError(413, 'payload-too-large', 'Request body is too large.');
-  }
-  if (!body.ok) {
-    return apiError(400, 'bad-request', 'Request body must be JSON.');
-  }
+  if (!body.ok) return jsonBodyError(body.reason);
   const parsed = bodySchema.safeParse(body.value);
   if (!parsed.success) {
     return apiError(400, 'bad-request', 'Enter the 6-digit code.');
@@ -71,7 +57,7 @@ export async function handleVerifyConfirm(
       return apiJson(400, {
         error: {
           code: 'incorrect-code',
-          message: `Incorrect code. ${String(outcome.attemptsRemaining)} attempt(s) left.`,
+          message: `Incorrect code. ${String(outcome.attemptsRemaining)} ${outcome.attemptsRemaining === 1 ? 'attempt' : 'attempts'} left.`,
         },
         attemptsRemaining: outcome.attemptsRemaining,
       });

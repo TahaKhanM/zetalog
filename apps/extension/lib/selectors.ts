@@ -1,74 +1,27 @@
-import { err, ok, type Result } from '@zetalog/shared';
-
-/**
- * Version of the Zetamac DOM contract this module encodes. Bump whenever a
- * selector changes so `capture_failed` records can be correlated with the
- * recorder revision that produced them.
- */
-export const SELECTORS_VERSION = 1;
-
-/** Which element a failed lookup was after — surfaced in `capture_failed` diagnostics. */
-export type SelectorRole =
-  'settings-script' | 'problem' | 'answer' | 'score' | 'timer' | 'end-banner';
-
-/** A Zetamac element the recorder relies on was not present in the DOM. */
-export interface SelectorError {
-  readonly reason: 'not-found';
-  readonly role: SelectorRole;
-  readonly version: number;
-}
-
-function fail(role: SelectorRole): Result<never, SelectorError> {
-  return err({ reason: 'not-found', role, version: SELECTORS_VERSION });
-}
-
-function findElement(
-  root: ParentNode,
-  selector: string,
-  role: SelectorRole,
-): Result<HTMLElement, SelectorError> {
-  const element = root.querySelector(selector);
-  return element instanceof HTMLElement ? ok(element) : fail(role);
-}
-
-/**
- * The inline module script that boots the game — the one whose text contains
- * the `init({...})` call carrying the full settings object. The sibling
- * `import { init }` statement is deliberately excluded (it has no `init(`).
- */
-export function settingsScript(root: ParentNode): Result<HTMLScriptElement, SelectorError> {
-  const scripts = root.querySelectorAll<HTMLScriptElement>('script[type="module"]');
-  for (const script of scripts) {
-    if (script.textContent.includes('init(')) return ok(script);
+// An import of init can appear in a separate module from the call with game settings.
+export function settingsScript(doc: Document): string | undefined {
+  for (const script of doc.querySelectorAll('script[type="module"]')) {
+    if (script.textContent.includes('init(')) return script.textContent;
   }
-  return fail('settings-script');
+  return undefined;
 }
 
-/** The live problem text, e.g. `34 + 66` (the trailing `=` is a separate text node). */
-export function problemSpan(root: ParentNode): Result<HTMLElement, SelectorError> {
-  return findElement(root, '#game span.problem', 'problem');
-}
+export function gameElements(doc: Document) {
+  const gameRoot = doc.querySelector('#game');
+  if (!gameRoot) return null;
 
-/** The answer box. Narrowed to `HTMLInputElement` so callers can read `.value`. */
-export function answerInput(root: ParentNode): Result<HTMLInputElement, SelectorError> {
-  const element = root.querySelector('#game input.answer');
-  return element instanceof HTMLInputElement ? ok(element) : fail('answer');
-}
-
-/**
- * The live running-score span — the direct child `#game > span.correct`,
- * NOT the `.end p.correct` final-score paragraph inside the end banner.
- */
-export function scoreSpan(root: ParentNode): Result<HTMLElement, SelectorError> {
-  return findElement(root, '#game > span.correct', 'score');
-}
-
-/** The countdown span, e.g. `Seconds left: 42`. */
-export function timerSpan(root: ParentNode): Result<HTMLElement, SelectorError> {
-  return findElement(root, '#game span.left', 'timer');
-}
-
-/** The game-over banner shown when the timer reaches zero. */
-export function endBanner(root: ParentNode): Result<HTMLElement, SelectorError> {
-  return findElement(root, '.banner .end', 'end-banner');
+  const problemEl = gameRoot.querySelector('span.problem');
+  const answerEl = gameRoot.querySelector('input.answer');
+  // The end banner also has a .correct element. Only the direct child is live.
+  const scoreEl = gameRoot.querySelector(':scope > span.correct');
+  const timer = gameRoot.querySelector('span.left');
+  if (
+    !(problemEl instanceof HTMLElement) ||
+    !(answerEl instanceof HTMLInputElement) ||
+    !(scoreEl instanceof HTMLElement) ||
+    !(timer instanceof HTMLElement)
+  ) {
+    return null;
+  }
+  return { gameRoot, problemEl, answerEl, scoreEl };
 }

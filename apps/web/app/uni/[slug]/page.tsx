@@ -9,11 +9,6 @@ import {
   getCachedUniversityOptions,
 } from '@/lib/public-board';
 
-/**
- * Cacheable public render, revalidated every 30s. Reads no cookies —
- * the viewer's own-row highlight is applied client-side after hydration (see
- * ViewerRowHighlight) — so the board stays a shared, identity-free server render.
- */
 export const revalidate = 30;
 
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -24,10 +19,11 @@ interface Params {
 export async function generateMetadata({ params }: { params: Promise<Params> }): Promise<Metadata> {
   const { slug } = await params;
   const university = await getCachedUniversityBySlug(slug);
-  return { title: university?.name ?? 'University leaderboard' };
+  return university
+    ? { title: university.name, alternates: { canonical: `/uni/${university.slug}` } }
+    : { title: 'University leaderboard' };
 }
 
-/** `/uni/[slug]` — a single university's leaderboard; 404 on an unknown slug. */
 export default async function UniversityPage({
   params,
   searchParams,
@@ -53,8 +49,6 @@ export default async function UniversityPage({
       duration={duration}
       uniOptions={uniOptions}
       currentSlug={slug}
-      showBadges={false}
-      universityBadge={{ slug, name: university.name }}
     />
   );
 }

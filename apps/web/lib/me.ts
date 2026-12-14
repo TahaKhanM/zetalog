@@ -1,12 +1,6 @@
-import type { RankableDuration } from '@zetalog/shared';
+import { RANKABLE_DURATIONS, type RankableDuration } from '@zetalog/shared';
 
 import type { GameRow, GameStatus, StoredValidation } from './db/rows';
-
-/**
- * Pure projections for the `/me` dashboard. The server fetches full GameRows
- * (with telemetry); these helpers strip them to a light, client-serialisable
- * shape and derive personal bests and the default chart config.
- */
 
 /** A game as the dashboard needs it — telemetry dropped, reasons pre-rendered. */
 export interface MeGame {
@@ -92,7 +86,7 @@ export interface PersonalBest {
   readonly count: number;
 }
 
-const DURATION_ORDER: readonly RankableDuration[] = [120, 60, 30];
+const DURATION_ORDER = RANKABLE_DURATIONS.toReversed();
 
 /** Max accepted score per rankable duration, ordered 120/60/30. */
 export function personalBests(games: readonly MeGame[]): PersonalBest[] {
@@ -107,26 +101,8 @@ export function personalBests(games: readonly MeGame[]): PersonalBest[] {
       current.count += 1;
     }
   }
-  return DURATION_ORDER.filter((duration) => byDuration.has(duration)).map((duration) => {
+  return DURATION_ORDER.flatMap((duration) => {
     const entry = byDuration.get(duration);
-    return { duration, best: entry?.best ?? 0, count: entry?.count ?? 0 };
+    return entry ? [{ duration, ...entry }] : [];
   });
-}
-
-/** The settings fingerprint with the most accepted games (default chart config). */
-export function mostPlayedFingerprint(games: readonly MeGame[]): string | null {
-  const counts = new Map<string, number>();
-  for (const game of games) {
-    if (game.status !== 'accepted') continue;
-    counts.set(game.fingerprint, (counts.get(game.fingerprint) ?? 0) + 1);
-  }
-  let best: string | null = null;
-  let bestCount = 0;
-  for (const [fingerprint, count] of counts) {
-    if (count > bestCount) {
-      best = fingerprint;
-      bestCount = count;
-    }
-  }
-  return best;
 }

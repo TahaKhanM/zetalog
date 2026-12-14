@@ -12,27 +12,19 @@ import { UniBadge } from '../_components/UniBadge';
 import { DisplayNameForm } from '../me/_components/DisplayNameForm';
 import { ChangePasswordForm } from './_components/ChangePasswordForm';
 import { DeleteAccountButton } from './_components/DeleteAccountButton';
-import { IndependentToggle } from './_components/IndependentToggle';
-import { LeaderboardPrivacyToggle } from './_components/LeaderboardPrivacyToggle';
+import { ProfileToggle } from './_components/ProfileToggle';
 import { RemoveAliasButton } from './_components/RemoveAliasButton';
 
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = { title: 'Account' };
 
-/** Providers we can name nicely on the connections list. */
 const PROVIDER_NAMES: Record<string, string> = {
-  email: 'Email & password',
+  email: 'Email',
   google: 'Google',
   github: 'GitHub',
 };
 
-/**
- * `/account` — identity and settings: display name, connected sign-in methods
- * (primary email, providers, the verified uni alias), password management, the
- * university badge, and sign out. Split from `/me` so the progress dashboard
- * is purely about the numbers.
- */
 export default async function AccountPage(): Promise<React.JSX.Element> {
   const supabase = await createClient();
   const {
@@ -89,7 +81,7 @@ export default async function AccountPage(): Promise<React.JSX.Element> {
               <li className="conn">
                 <div className="conn__body">
                   <span className="conn__name">{primaryEmail}</span>
-                  <span className="meta">Primary email. Receives sign in codes.</span>
+                  <span className="meta">Primary email. Receives password reset codes.</span>
                 </div>
                 <span className="chip chip--badge">Primary</span>
               </li>
@@ -128,7 +120,9 @@ export default async function AccountPage(): Promise<React.JSX.Element> {
               <span className="conn__chips">
                 {providers.map((provider) => (
                   <span key={provider} className="chip chip--badge">
-                    {PROVIDER_NAMES[provider] ?? provider}
+                    {provider === 'email' && hasPassword
+                      ? 'Email & password'
+                      : (PROVIDER_NAMES[provider] ?? provider)}
                   </span>
                 ))}
                 {providers.length === 0 ? <span className="meta">None yet</span> : null}
@@ -164,9 +158,9 @@ export default async function AccountPage(): Promise<React.JSX.Element> {
           ) : profile?.independent === true ? (
             <>
               <p className="meta" style={{ margin: 0 }}>
-                No university set. You appear on the global board.
+                No university set. You can still join the global board.
               </p>
-              <IndependentToggle independent={true} />
+              <ProfileToggle setting="independent" enabled={true} />
             </>
           ) : (
             <>
@@ -177,7 +171,7 @@ export default async function AccountPage(): Promise<React.JSX.Element> {
                 <Link href="/verify" className="btn btn--primary btn--sm">
                   Verify email
                 </Link>
-                <IndependentToggle independent={false} />
+                <ProfileToggle setting="independent" enabled={false} />
               </span>
             </>
           )}
@@ -192,7 +186,10 @@ export default async function AccountPage(): Promise<React.JSX.Element> {
               ? 'Your scores are private. Your progress page still works, but you do not appear on any public board.'
               : 'Your best scores appear on the public boards next to your name.'}
           </p>
-          <LeaderboardPrivacyToggle optedOut={profile?.leaderboard_opt_out === true} />
+          <ProfileToggle
+            setting="leaderboardOptOut"
+            enabled={profile?.leaderboard_opt_out === true}
+          />
         </div>
       </section>
 

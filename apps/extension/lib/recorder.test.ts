@@ -110,14 +110,28 @@ describe('createRecorder — aborted game', () => {
 });
 
 describe('createRecorder — over-long input', () => {
-  it('caps a recorded input value at the 12-character schema limit', () => {
+  it('records the largest signed product permitted by the settings schema', () => {
+    const settings = {
+      ...deps.settings,
+      mulLeft: { min: -1_000_000, max: -1_000_000 },
+      mulRight: { min: 1_000_000, max: 1_000_000 },
+    };
+    const recorder = createRecorder({ ...deps, settings });
+    recorder.problemShown('-1000000 × 1000000', 0);
+    recorder.inputChanged('-1000000000000', 100);
+    recorder.scoreIncremented(101);
+    const record = gameRecordSchema.parse(recorder.finish(110));
+    expect(recomputeScore(record.events).score).toBe(1);
+  });
+
+  it('caps a recorded input value at the 14-character schema limit', () => {
     const recorder = createRecorder(deps);
     recorder.problemShown('2 + 2', 0);
     recorder.inputChanged('1234567890123456', 100);
     const record = recorder.finish(1000);
 
     const input = record.events.find((event) => event.kind === 'input');
-    expect(input?.value).toBe('123456789012');
+    expect(input?.value).toBe('12345678901234');
     expect(gameRecordSchema.safeParse(record).success).toBe(true);
   });
 
@@ -139,7 +153,7 @@ describe('createRecorder — over-long input', () => {
     recorder.scoreIncremented(100);
     const record = recorder.finish(1000);
 
-    expect(accepted(record.events)[0]?.answer).toBe(999_999_999_999);
+    expect(accepted(record.events)[0]?.answer).toBe(99_999_999_999_999);
   });
 });
 

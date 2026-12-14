@@ -11,8 +11,9 @@
     "test:seed": "node --test supabase/scripts/generate-seed.test.mjs",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint . --max-warnings 0",
-    "format": "prettier --check .",
-    "format:fix": "prettier --write .",
+    "format": "pnpm run format:files --check",
+    "format:fix": "pnpm run format:files --write",
+    "format:files": "prettier . \"!pnpm-lock.yaml\" \"!apps/extension/test/{fixtures,replica}/**\" \"!apps/web/public/google*.html\" \"!supabase/templates/**\"",
     "test:release-tooling": "node --test scripts/*.test.mjs",
     "release:check-env": "node scripts/check-release-env.mjs",
     "verify": "pnpm format && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
@@ -29,5 +30,9 @@
     "prettier": "^3.9.5",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.65.0"
+  },
+  "prettier": {
+    "printWidth": 100,
+    "singleQuote": true
   }
 }

@@ -7,13 +7,6 @@ import { configLabel, formatRelativeTime } from '@/lib/format';
 import type { GameStatus } from '@/lib/db/rows';
 import type { MeGame } from '@/lib/me';
 
-/**
- * Full game history with soft-delete. Each row shows the date, config, score,
- * a status chip (with quarantine/rejection reasons), and a Remove button for
- * accepted or quarantined games — which calls the revoke API, then refreshes so
- * the PB and chart recompute.
- */
-
 const STATUS_META: Record<GameStatus, { label: string; className: string }> = {
   accepted: { label: 'Accepted', className: 'chip--accepted' },
   quarantined: { label: 'In review', className: 'chip--quarantined' },
@@ -23,11 +16,16 @@ const STATUS_META: Record<GameStatus, { label: string; className: string }> = {
 
 const REMOVABLE: ReadonlySet<GameStatus> = new Set(['accepted', 'quarantined']);
 
-export function HistoryTable({ games }: { games: readonly MeGame[] }): React.JSX.Element {
+export function HistoryTable({
+  games,
+  now,
+}: {
+  games: readonly MeGame[];
+  now: number;
+}): React.JSX.Element {
   const router = useRouter();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const now = Date.now();
 
   async function remove(clientGameId: string): Promise<void> {
     setPending(clientGameId);
@@ -89,7 +87,7 @@ export function HistoryTable({ games }: { games: readonly MeGame[] }): React.JSX
                       <button
                         type="button"
                         className="btn btn--danger"
-                        disabled={pending === game.clientGameId}
+                        disabled={pending !== null}
                         onClick={() => {
                           void remove(game.clientGameId);
                         }}

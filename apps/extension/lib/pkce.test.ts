@@ -34,6 +34,9 @@ describe('codeFromLinkCallback', () => {
   });
 
   it.each([
+    ['missing', undefined],
+    ['malformed', 'bad-url'],
+    ['blank code', `${redirectUri}?code=&state=${state}`],
     ['wrong path', 'https://extension-id.chromiumapp.org/other?code=x&state=expected-state'],
     ['wrong host', 'https://attacker.example/zetalog-link?code=x&state=expected-state'],
     ['wrong state', `${redirectUri}?code=x&state=attacker-state`],

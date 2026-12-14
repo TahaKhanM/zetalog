@@ -12,90 +12,57 @@ import {
 } from '@zetalog/shared';
 import { z } from 'zod';
 
-/** Versioned storage keys. Bumping the `v1` segment is how a schema migration is staged. */
+import { createSerialQueue } from './single-flight.js';
+import { isKept } from './stats.js';
+
 const GAMES_KEY = 'zl:v1:games';
 const PREFS_KEY = 'zl:v1:prefs';
 
-/** Above this many stored games, oldest non-rankable event streams are pruned. */
 export const PRUNE_LIMIT = 400;
 
-/** A status a row can hold before Remove — i.e. anywhere Restore may return it to. */
 export type RemovableStatus = 'kept' | 'quarantined' | 'capture_failed';
 
-/**
- * Where a game stands relative to the leaderboard sync. `revoked` is the
- * TERMINAL state after a completed server-side removal — it stops the queue
- * from re-deriving the revoke, and a later local restore derives a matching
- * server-side restore operation.
- */
+// 'revoked' records a completed server removal. A local restore uses it to request PATCH.
 export type SyncState = 'pending' | 'uploaded' | 'failed' | 'revoked';
 
-/**
- * Per-game sync metadata written back after an upload attempt. `outcome`/`serverScore` mirror the server's verdict once
- * uploaded so the popup can show it. This is sync bookkeeping, not game data:
- * Unlink clears it, and it is absent until the account is linked (invariant 4).
- * The outcome values mirror the API client's `SubmitOutcome`.
- */
 export interface GameSync {
   readonly state: SyncState;
   readonly outcome?: 'accepted' | 'quarantined' | 'rejected' | 'user_removed' | undefined;
   readonly serverScore?: number | undefined;
 }
 
-/** A stored game: the raw record plus derived, denormalised fields the popup reads directly. */
 export interface StoredGame {
   readonly record: GameRecord;
-  /** Account this row may sync to; absent/null is assigned on the next link. */
+  /** Unowned games are assigned on the next link. */
   readonly ownerUserId?: string | null | undefined;
-  /** Raw events were retired after a terminal/server-resolved state; score metadata remains. */
   readonly telemetryPruned?: boolean | undefined;
-  /**
-   * The recomputed, verified score — shared `recomputeScore(record.events).score`,
-   * the same server-side truth that ranks (product invariant 1). This, NOT
-   * `record.claimedScore`, is what every popup surface (hero/PB/trend/new-PB)
-   * shows: the scraped `claimedScore` can miss points during the final DOM
-   * update, so it is kept only for the server's claimed-vs-recomputed
-   * cross-check at submit time. Backfilled from `record.events` for legacy rows
-   * written before this field existed.
-   */
+  /** Score from local replay or the server verdict for a backfilled game. */
   readonly verifiedScore: number;
-  /** Settings fingerprint from shared `fingerprint()` — the grouping key for history/graphs. */
   readonly fingerprint: string;
-  /** Leaderboard duration this game qualifies for, or null (mirrors shared `rankableDuration`). */
   readonly rankableDuration: 30 | 60 | 120 | null;
   readonly status: RemovableStatus | 'removed';
   readonly quarantineReason?: QuarantineReason | undefined;
-  /**
-   * Status before Remove, so Restore returns the row where it came from — a
-   * removed capture_failed row must never resurface as a kept score. Absent on
-   * rows written before this field existed (restore then defaults to 'kept').
-   */
+  /** Restore defaults to kept only for legacy rows missing this field. */
   readonly removedFrom?: RemovableStatus | undefined;
-  /** Wall-clock time this row was written. */
   readonly savedAtMs: number;
-  /** Leaderboard sync bookkeeping; absent while signed out (invariant 4). */
   readonly sync?: GameSync | undefined;
 }
 
-/** Time range for the popup trend graph; persisted so the user's choice sticks. */
 export type TrendRange = 10 | 25 | 50 | 'all';
 
-/** Popup graph preferences: which config to show and how much history. */
 export interface Prefs {
-  /** null → the popup falls back to the most-played fingerprint. */
+  /** A null selection shows the most-played configuration. */
   readonly selectedFingerprint: string | null;
   readonly range: TrendRange;
 }
 
-const DEFAULT_PREFS: Prefs = { selectedFingerprint: null, range: 'all' };
+export const DEFAULT_PREFS: Prefs = { selectedFingerprint: null, range: 'all' };
 
-/** Corruption is surfaced, never swallowed — the caller decides how to react. */
 export interface StoreError {
   readonly reason: 'corrupt-games' | 'corrupt-prefs' | 'write-failed';
   readonly detail: string;
 }
 
-/** The slice of `browser.storage.local` the store depends on (injectable for tests). */
 export interface StorageArea {
   get(key: string): Promise<Record<string, unknown>>;
   set(items: Record<string, unknown>): Promise<void>;
@@ -113,8 +80,7 @@ const storedGameSchema = z.object({
   record: gameRecordSchema,
   ownerUserId: z.string().min(1).nullable().optional(),
   telemetryPruned: z.boolean().optional(),
-  // Optional on the wire: rows written before verifiedScore existed lack it and
-  // are backfilled on read (see readGames) by recomputing from record.events.
+  // Legacy rows are scored on read.
   verifiedScore: z.number().int().nonnegative().optional(),
   fingerprint: z.string(),
   rankableDuration: rankableDurationSchema,
@@ -130,13 +96,8 @@ const prefsSchema = z.object({
   range: z.union([z.literal(10), z.literal(25), z.literal(50), z.literal('all')]),
 });
 
-/**
- * Reclaim storage by clearing the event streams of the oldest *non-rankable*
- * games and server-resolved games first, once the store exceeds `limit` rows.
- * Unsynced rankable games — including rows a temporarily incompatible server
- * rejected as `failed` — always keep their evidence so a later extension/server
- * fix can recover them; scores/status are never touched and no row is deleted.
- */
+// This is a soft limit. Unsynced rankable games need their events for later retries,
+// including games that failed to upload.
 export function pruneStoredGames(games: readonly StoredGame[], limit = PRUNE_LIMIT): StoredGame[] {
   if (games.length <= limit) return [...games];
 
@@ -163,7 +124,6 @@ export function pruneStoredGames(games: readonly StoredGame[], limit = PRUNE_LIM
   );
 }
 
-/** The storage repository surface the content script and popup consume. */
 export interface Store {
   checkpointGame(
     record: GameRecord,
@@ -179,38 +139,17 @@ export interface Store {
   ): Promise<Result<StoredGame, StoreError>>;
   restore(id: string): Promise<Result<StoredGame | null, StoreError>>;
   remove(id: string): Promise<Result<StoredGame | null, StoreError>>;
-  /** Write leaderboard sync state onto a game (`null` if the id is unknown). */
-  markSync(id: string, sync: GameSync): Promise<Result<StoredGame | null, StoreError>>;
-  /** Drop all sync bookkeeping (Unlink). Leaves scores/status/records untouched. */
-  clearAllSync(): Promise<Result<void, StoreError>>;
-  /** Silent legacy migration chosen by the product owner. */
+  markSync(id: string, sync: GameSync | undefined): Promise<Result<StoredGame | null, StoreError>>;
   assignUnownedGames(userId: string): Promise<Result<void, StoreError>>;
-  /**
-   * Merge server-fetched games into local history, keyed by `record.id`. Local
-   * telemetry remains authoritative, while server moderation/removal and sync
-   * state are reconciled across installations.
-   */
+  /** Keep local telemetry while reconciling server moderation and removal. */
   importBackfill(remote: readonly StoredGame[]): Promise<Result<StoredGame[], StoreError>>;
   listGames(): Promise<Result<StoredGame[], StoreError>>;
   getPrefs(): Promise<Result<Prefs, StoreError>>;
   setPrefs(prefs: Prefs): Promise<Result<Prefs, StoreError>>;
 }
 
-/**
- * Create the storage repository over a `browser.storage.local`-shaped area.
- * `now` supplies each row's `savedAtMs` (inject a fake in tests).
- */
 export function createStore(area: StorageArea, now: () => number = () => Date.now()): Store {
-  let mutationTail: Promise<void> = Promise.resolve();
-
-  function serial<T>(operation: () => Promise<T>): Promise<T> {
-    const running = mutationTail.then(operation, operation);
-    mutationTail = running.then(
-      () => undefined,
-      () => undefined,
-    );
-    return running;
-  }
+  const serial = createSerialQueue();
 
   async function readGames(): Promise<Result<StoredGame[], StoreError>> {
     const raw = await area.get(GAMES_KEY);
@@ -218,12 +157,7 @@ export function createStore(area: StorageArea, now: () => number = () => Date.no
     if (value === undefined) return ok([]);
     const parsed = z.array(storedGameSchema).safeParse(value);
     if (!parsed.success) return err({ reason: 'corrupt-games', detail: parsed.error.message });
-    // Backfill verifiedScore for legacy rows: recompute the verified score from
-    // the event stream, so every StoredGame the popup reads carries the truth.
-    // A legacy PRUNED row (pruneStoredGames stripped its events before this
-    // field existed) has nothing to recompute from — recomputing [] would
-    // clobber its score to 0 — so its stored claimed score is the best
-    // remaining truth and is used verbatim.
+    // Legacy rows with pruned events have only the recorded page score.
     const games: StoredGame[] = parsed.data.map((game) => ({
       ...game,
       verifiedScore:
@@ -244,23 +178,21 @@ export function createStore(area: StorageArea, now: () => number = () => Date.no
     }
   }
 
-  function append(stored: StoredGame): Promise<Result<StoredGame, StoreError>> {
-    return serial(async () => {
-      const games = await readGames();
-      if (!games.ok) return games;
-      const existing = games.value.find((game) => game.record.id === stored.record.id);
-      if (existing !== undefined) return ok(existing);
-      const writeError = await writeGames([...games.value, stored]);
-      if (writeError !== null) return err(writeError);
-      return ok(stored);
-    });
-  }
-
-  function keptScoresFor(games: readonly StoredGame[], fp: string): number[] {
+  function keptScoresFor(games: readonly StoredGame[], fp: string, owner: string | null): number[] {
     return games
-      .filter((game) => game.status === 'kept' && game.fingerprint === fp)
+      .filter(
+        (game) => isKept(game) && game.fingerprint === fp && (game.ownerUserId ?? null) === owner,
+      )
       .sort((a, b) => b.savedAtMs - a.savedAtMs)
       .map((game) => game.verifiedScore);
+  }
+
+  function isCheckpoint(game: StoredGame): boolean {
+    return (
+      game.status === 'quarantined' &&
+      game.quarantineReason === 'restart' &&
+      game.sync === undefined
+    );
   }
 
   function update(
@@ -281,148 +213,99 @@ export function createStore(area: StorageArea, now: () => number = () => Date.no
     });
   }
 
-  return {
-    checkpointGame(record, ownerUserId = null) {
-      return serial(async () => {
-        const games = await readGames();
-        if (!games.ok) return games;
-        const existing = games.value.find((game) => game.record.id === record.id);
-        if (existing?.sync !== undefined) return ok(existing);
-        const checkpoint: StoredGame = {
-          record,
-          ownerUserId: existing?.ownerUserId ?? ownerUserId,
-          verifiedScore: recomputeScore(record.events).score,
-          fingerprint: fingerprint(record.settings),
-          rankableDuration: rankableDuration(record.settings),
-          status: 'quarantined',
-          quarantineReason: 'restart',
-          savedAtMs: existing?.savedAtMs ?? now(),
-        };
-        const next =
-          existing === undefined
-            ? [...games.value, checkpoint]
-            : games.value.map((game) => (game === existing ? checkpoint : game));
-        const writeError = await writeGames(next);
-        if (writeError !== null) return err(writeError);
-        return ok(checkpoint);
-      });
-    },
+  function storeCapture(
+    phase: 'checkpoint' | 'complete' | 'failed',
+    record: GameRecord,
+    ownerUserId: string | null = null,
+  ): Promise<Result<StoredGame, StoreError>> {
+    return serial(async () => {
+      const games = await readGames();
+      if (!games.ok) return games;
+      const existing = games.value.find((game) => game.record.id === record.id);
+      if (existing !== undefined) {
+        if (phase === 'failed' || !isCheckpoint(existing)) return ok(existing);
+        if (phase === 'checkpoint' && existing.record.playedMs > record.playedMs)
+          return ok(existing);
+      }
 
-    saveGame(record, ownerUserId = null) {
-      return serial(async () => {
-        const games = await readGames();
-        if (!games.ok) return games;
-        const existing = games.value.find((game) => game.record.id === record.id);
-        const isCheckpoint =
-          existing?.status === 'quarantined' &&
-          existing.quarantineReason === 'restart' &&
-          existing.sync === undefined;
-        if (existing !== undefined && !isCheckpoint) return ok(existing);
-        const fp = fingerprint(record.settings);
-        const verifiedScore = recomputeScore(record.events).score;
-        const reason = evaluateQuarantine({
-          score: verifiedScore,
-          playedMs: record.playedMs,
-          durationSeconds: record.settings.durationSeconds,
-          recentKeptScores: keptScoresFor(games.value, fp),
-        });
-        const base = {
-          record,
-          // A checkpoint fixes the account context in which this game began.
-          // Finishing after an unlink/relink must not silently move the row to
-          // the account that happens to be current at completion time.
-          ownerUserId: existing === undefined ? ownerUserId : (existing.ownerUserId ?? null),
-          verifiedScore,
-          fingerprint: fp,
-          rankableDuration: rankableDuration(record.settings),
-          savedAtMs: now(),
-        };
-        const stored: StoredGame =
-          reason === null
-            ? { ...base, status: 'kept' }
-            : { ...base, status: 'quarantined', quarantineReason: reason };
-        const next =
-          existing === undefined
-            ? [...games.value, stored]
-            : games.value.map((game) => (game === existing ? stored : game));
-        const writeError = await writeGames(next);
-        if (writeError !== null) return err(writeError);
-        return ok(stored);
-      });
-    },
-
-    saveCaptureFailed(record, ownerUserId = null) {
-      return append({
+      const base = {
         record,
-        ownerUserId,
+        // Preserve the account at the first checkpoint, including an unlinked start.
+        ownerUserId: existing === undefined ? ownerUserId : (existing.ownerUserId ?? null),
         verifiedScore: recomputeScore(record.events).score,
         fingerprint: fingerprint(record.settings),
         rankableDuration: rankableDuration(record.settings),
-        status: 'capture_failed',
-        savedAtMs: now(),
-      });
-    },
+        savedAtMs: phase === 'checkpoint' ? (existing?.savedAtMs ?? now()) : now(),
+      };
+      let stored: StoredGame;
+      if (phase === 'failed') {
+        stored = { ...base, status: 'capture_failed' };
+      } else {
+        const reason =
+          phase === 'checkpoint'
+            ? 'restart'
+            : evaluateQuarantine({
+                score: base.verifiedScore,
+                playedMs: record.playedMs,
+                durationSeconds: record.settings.durationSeconds,
+                recentKeptScores: keptScoresFor(games.value, base.fingerprint, base.ownerUserId),
+              });
+        stored =
+          reason === null
+            ? { ...base, status: 'kept' }
+            : { ...base, status: 'quarantined', quarantineReason: reason };
+      }
+
+      const next =
+        existing === undefined
+          ? [...games.value, stored]
+          : games.value.map((game) => (game === existing ? stored : game));
+      const writeError = await writeGames(next);
+      return writeError === null ? ok(stored) : err(writeError);
+    });
+  }
+
+  return {
+    checkpointGame: (record, owner) => storeCapture('checkpoint', record, owner),
+    saveGame: (record, owner) => storeCapture('complete', record, owner),
+    saveCaptureFailed: (record, owner) => storeCapture('failed', record, owner),
 
     restore(id) {
       return update(id, (game) => {
-        // Quarantined → kept (the user overrides the auto-flag). Removed →
-        // wherever it came from (legacy rows without provenance → kept). A
-        // capture_failed row keeps its status: it has no real score and must
-        // never enter stats as a kept game.
-        const target: RemovableStatus =
-          game.status === 'quarantined'
-            ? 'kept'
-            : game.status === 'removed'
-              ? (game.removedFrom ?? 'kept')
-              : game.status;
-        const base = {
-          record: game.record,
-          ownerUserId: game.ownerUserId,
-          telemetryPruned: game.telemetryPruned,
-          verifiedScore: game.verifiedScore,
-          fingerprint: game.fingerprint,
-          rankableDuration: game.rankableDuration,
-          savedAtMs: game.savedAtMs,
-          // Sync bookkeeping survives the round trip: a restored game whose
-          // upload was revoked carries `state: 'revoked'`, from which the sync
-          // queue derives a server restore (and the chip shows Revoked, not
-          // Synced, until it re-uploads).
-          sync: game.sync,
+        // Preserve sync state so an undo can restore the existing server row.
+        if (game.status === 'quarantined')
+          return { ...game, status: 'kept', quarantineReason: undefined };
+        if (game.status !== 'removed') return game;
+        const status = game.removedFrom ?? 'kept';
+        return {
+          ...game,
+          status,
+          removedFrom: undefined,
+          quarantineReason: status === 'quarantined' ? game.quarantineReason : undefined,
         };
-        return target === 'quarantined'
-          ? { ...base, status: target, quarantineReason: game.quarantineReason }
-          : { ...base, status: target };
       });
     },
 
     remove(id) {
       return update(id, (game) =>
-        // Record provenance so restore can undo this exactly; removing an
-        // already-removed row keeps the original provenance.
+        // A second removal must preserve the original status.
         game.status === 'removed' ? game : { ...game, status: 'removed', removedFrom: game.status },
       );
     },
 
     markSync(id, sync) {
-      return update(id, (game) => ({ ...game, sync }));
-    },
-
-    clearAllSync() {
-      return serial(async () => {
-        const games = await readGames();
-        if (!games.ok) return games;
-        const writeError = await writeGames(
-          games.value.map((game) => ({ ...game, sync: undefined })),
-        );
-        if (writeError !== null) return err(writeError);
-        return ok(undefined);
-      });
+      return update(id, (game) => ({
+        ...game,
+        verifiedScore: sync?.serverScore ?? game.verifiedScore,
+        sync,
+      }));
     },
 
     assignUnownedGames(userId) {
       return serial(async () => {
         const games = await readGames();
         if (!games.ok) return games;
+        if (games.value.every((game) => game.ownerUserId != null)) return ok(undefined);
         const migrated = games.value.map((game) =>
           game.ownerUserId === undefined || game.ownerUserId === null
             ? { ...game, ownerUserId: userId }
@@ -443,9 +326,21 @@ export function createStore(area: StorageArea, now: () => number = () => Date.no
         const reconciled = games.value.map((local) => {
           const server = remoteById.get(local.record.id);
           if (server === undefined) return local;
-          // A local delete which has not reached the server must remain queued;
-          // otherwise the server's current accepted row would undo the click.
-          if (local.status === 'removed' && server.status !== 'removed')
+          // Game IDs are unique only within an account.
+          if (local.ownerUserId && server.ownerUserId && local.ownerUserId !== server.ownerUserId)
+            return local;
+          // The previous server snapshot can arrive during an offline restore.
+          if (
+            local.status !== 'removed' &&
+            local.sync?.state === 'revoked' &&
+            server.status === 'removed'
+          )
+            return local;
+          // Preserve a pending removal and its original status until the server catches up.
+          if (
+            local.status === 'removed' &&
+            (local.sync?.state !== 'revoked' || server.status === 'removed')
+          )
             return {
               ...local,
               ownerUserId: server.ownerUserId ?? local.ownerUserId,
@@ -460,10 +355,7 @@ export function createStore(area: StorageArea, now: () => number = () => Date.no
             rankableDuration: server.rankableDuration,
             status: server.status,
             removedFrom: server.removedFrom,
-            // The lightweight backfill projection has no local quarantine
-            // provenance. Preserve a known restart/outlier reason while the
-            // server still has the row under review; clear it when moderation
-            // moves the row to another status.
+            // The server omits local quarantine reasons such as a restart.
             quarantineReason:
               server.status === 'quarantined'
                 ? (server.quarantineReason ?? local.quarantineReason)
@@ -471,7 +363,7 @@ export function createStore(area: StorageArea, now: () => number = () => Date.no
             sync: server.sync,
           };
         });
-        const additions = remote.filter((game) => !localIds.has(game.record.id));
+        const additions = [...remoteById.values()].filter((game) => !localIds.has(game.record.id));
         const merged = [...reconciled, ...additions];
         if (additions.length === 0 && merged.every((game, index) => game === games.value[index]))
           return ok(games.value);

@@ -7,12 +7,7 @@ import type { Database, Db } from './database';
 if (typeof window !== 'undefined')
   throw new Error('lib/supabase/service.ts must never load in a client bundle');
 
-/**
- * Service-role Supabase client — bypasses RLS. Import ONLY from API routes and
- * server-only lib modules; it must never reach a Client Component or the
- * extension bundle. Session persistence is disabled: this client
- * authenticates with the service key, never a user cookie.
- */
+// Server only. The service key bypasses row-level security.
 export function createServiceClient(): Db {
   const env = serverEnv();
   return createSupabaseClient<Database>(

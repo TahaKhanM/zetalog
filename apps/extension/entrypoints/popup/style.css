@@ -1,19 +1,6 @@
-/*
- * ZetaLog popup design system. The five palette hexes and the font families
- * come from @zetalog/shared tokens, injected as --zl-* custom properties by
- * main.tsx. This sheet only *composes* them — every colour below is either a
- * palette var or a color-mix over one; no raw hexes, no font families
- * (invariant 7). Colour application follows "examination paper": the
- * surface is warm paper, maroon is the structural ink (ruling, hairlines,
- * index), navy the working ink, steel strictly chart/metadata; no solid
- * brand-colour region larger than a chip except the wordmark.
- */
-
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
-  /* Light: cool grey surfaces,
-   * white cards, navy ink, maroon as the single accent. */
   --zl-bg: color-mix(in srgb, var(--zl-navy) 6%, white);
   --zl-surface: white;
   --zl-surface-strong: color-mix(in srgb, var(--zl-navy) 8%, white);
@@ -22,8 +9,8 @@
   --zl-rule: color-mix(in srgb, var(--zl-navy) 16%, transparent);
   --zl-text: color-mix(in srgb, var(--zl-navy) 88%, white);
   --zl-heading: var(--zl-navy);
-  --zl-muted: color-mix(in srgb, var(--zl-navy) 52%, white);
-  --zl-faint: color-mix(in srgb, var(--zl-navy) 42%, white);
+  --zl-muted: color-mix(in srgb, var(--zl-navy) 72%, white);
+  --zl-faint: color-mix(in srgb, var(--zl-navy) 65%, white);
   --zl-display: var(--zl-maroon);
   --zl-index: var(--zl-maroon);
   --zl-accent: var(--zl-red);
@@ -35,34 +22,8 @@
   --zl-warn-text: var(--zl-maroon);
 }
 
-/* Dark: the blackboard — navy-derived surfaces, cream ruling. */
-/* Dark, aligned with the site's scheme. Two selectors carry the same values:
- * the OS default (unless light is pinned) and the pinned override. Keep both
- * blocks in sync. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --zl-bg: color-mix(in srgb, var(--zl-navy) 72%, black);
-    --zl-surface: color-mix(in srgb, var(--zl-navy) 84%, black);
-    --zl-surface-strong: color-mix(in srgb, var(--zl-navy) 78%, black);
-    --zl-border: color-mix(in srgb, var(--zl-steel-blue) 22%, transparent);
-    --zl-divider: color-mix(in srgb, var(--zl-steel-blue) 16%, transparent);
-    --zl-rule: color-mix(in srgb, var(--zl-steel-blue) 55%, transparent);
-    --zl-text: color-mix(in srgb, var(--zl-cream) 88%, transparent);
-    --zl-heading: var(--zl-cream);
-    --zl-muted: color-mix(in srgb, var(--zl-steel-blue) 52%, var(--zl-text));
-    --zl-faint: color-mix(in srgb, var(--zl-cream) 45%, transparent);
-    --zl-display: var(--zl-cream);
-    --zl-index: var(--zl-steel-blue);
-    --zl-chart: var(--zl-steel-blue);
-    --zl-chart-fill: color-mix(in srgb, var(--zl-steel-blue) 20%, transparent);
-    --zl-chip-bg: color-mix(in srgb, var(--zl-steel-blue) 18%, transparent);
-    --zl-chip-text: color-mix(in srgb, var(--zl-steel-blue) 82%, var(--zl-cream));
-    --zl-warn-bg: color-mix(in srgb, var(--zl-maroon) 8%, transparent);
-    --zl-warn-text: color-mix(in srgb, var(--zl-maroon) 42%, var(--zl-cream));
-  }
-}
-
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --zl-bg: color-mix(in srgb, var(--zl-navy) 72%, black);
   --zl-surface: color-mix(in srgb, var(--zl-navy) 84%, black);
   --zl-surface-strong: color-mix(in srgb, var(--zl-navy) 78%, black);
@@ -74,6 +35,7 @@
   --zl-muted: color-mix(in srgb, var(--zl-steel-blue) 52%, var(--zl-text));
   --zl-faint: color-mix(in srgb, var(--zl-cream) 45%, transparent);
   --zl-display: var(--zl-cream);
+  --zl-accent: color-mix(in srgb, var(--zl-red) 50%, var(--zl-cream));
   --zl-index: var(--zl-steel-blue);
   --zl-chart: var(--zl-steel-blue);
   --zl-chart-fill: color-mix(in srgb, var(--zl-steel-blue) 20%, transparent);
@@ -93,6 +55,7 @@ body {
 
 .zl-popup {
   width: 360px;
+  max-width: 100vw;
   background: var(--zl-bg);
   color: var(--zl-text);
   font-family: var(--zl-font-body);
@@ -102,7 +65,6 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Numerals are the hero of every screen — always mono + tabular (Azeret Mono). */
 .zl-num {
   font-family: var(--zl-font-mono);
   font-variant-numeric: tabular-nums;
@@ -117,7 +79,6 @@ body {
   color: var(--zl-muted);
 }
 
-/* Staggered load reveal — one calm, orchestrated entrance. */
 @keyframes zl-rise {
   from {
     opacity: 0;
@@ -154,7 +115,6 @@ body {
   }
 }
 
-/* ── Header: the exam-paper masthead, ruled in maroon ───── */
 .zl-header {
   display: flex;
   align-items: center;
@@ -171,7 +131,6 @@ body {
   flex: none;
 }
 
-/* The wordmark is the one place a solid brand colour is allowed. */
 .zl-wordmark {
   font-family: var(--zl-font-display);
   font-weight: 900;
@@ -184,12 +143,8 @@ body {
   margin: 0;
 }
 
-.zl-header__spacer {
-  margin-left: auto;
-}
-
-/* The site's sliding theme pill at popup scale. */
 .zl-theme-toggle {
+  margin-left: auto;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -204,7 +159,7 @@ body {
   transition: border-color 0.15s ease;
 }
 
-.zl-theme-toggle:hover:not(:disabled) {
+.zl-theme-toggle:hover {
   border-color: var(--zl-muted);
 }
 
@@ -234,24 +189,13 @@ body {
   background: var(--zl-surface);
   border: 1px solid var(--zl-border);
   transform: translateY(-50%);
-  transition:
-    transform 0.22s cubic-bezier(0.3, 0.9, 0.4, 1),
-    opacity 0.15s ease;
+  transition: transform 0.22s cubic-bezier(0.3, 0.9, 0.4, 1);
 }
 
 .zl-theme-toggle[data-state='dark'] .zl-theme-toggle__thumb {
   transform: translateY(-50%) translateX(22px);
 }
 
-.zl-theme-toggle[data-state='unknown'] .zl-theme-toggle__thumb {
-  opacity: 0;
-}
-
-.zl-theme-toggle:disabled {
-  cursor: default;
-}
-
-/* ── Hero ───────────────────────────────────────────────── */
 .zl-hero__label {
   display: flex;
   align-items: center;
@@ -268,7 +212,6 @@ body {
   display: block;
 }
 
-/* New PB: red text only. */
 .zl-hero__score--pb {
   color: var(--zl-accent);
 }
@@ -288,7 +231,6 @@ body {
   color: var(--zl-muted);
 }
 
-/* PB chip: red text + red border, no fill. */
 .zl-chip {
   font-family: var(--zl-font-display);
   font-weight: 800;
@@ -304,7 +246,6 @@ body {
   line-height: 1;
 }
 
-/* Personal-best row: ruled broadsheet tiles — maroon index, big numeral. */
 .zl-pbs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -338,7 +279,6 @@ body {
   font-weight: 400;
 }
 
-/* ── Trend ──────────────────────────────────────────────── */
 .zl-trend__head {
   display: flex;
   align-items: baseline;
@@ -352,15 +292,72 @@ body {
   gap: 6px;
 }
 
+.zl-select-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18px;
+  align-items: center;
+  width: 108px;
+}
+
+.zl-select-wrap + .zl-select-wrap {
+  width: 74px;
+}
+
+.zl-select-wrap::after {
+  content: '';
+  grid-area: 1 / 2;
+  justify-self: center;
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+  pointer-events: none;
+}
+
 .zl-select {
+  grid-area: 1 / 1 / 2 / -1;
+  appearance: none;
+  min-width: 0;
+  text-overflow: ellipsis;
   font-family: var(--zl-font-body);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--zl-text);
   background: var(--zl-surface-strong);
   border: 1px solid var(--zl-border);
   border-radius: 3px;
-  padding: 3px 5px;
-  max-width: 128px;
+  padding: 3px 18px 3px 6px;
+}
+
+/* Use Chrome's in-page picker where available. Earlier builds use their native menu. */
+@supports (appearance: base-select) {
+  .zl-select,
+  .zl-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .zl-select::picker-icon {
+    display: none;
+  }
+
+  .zl-select::picker(select) {
+    min-width: anchor-size(width);
+    max-height: min(180px, 45vh);
+    border: 1px solid var(--zl-border);
+    border-radius: 4px;
+    color: var(--zl-text);
+    background: var(--zl-surface);
+    box-shadow: 0 4px 10px rgb(0 0 0 / 14%);
+  }
+
+  .zl-select option {
+    padding: 6px;
+    font: 12px var(--zl-font-body);
+  }
+
+  .zl-select option:is(:hover, :focus, :checked) {
+    background: var(--zl-surface-strong);
+  }
 }
 
 .zl-trend__list {
@@ -403,7 +400,6 @@ body {
   width: 100%;
 }
 
-/* Steel-blue strokes are an allowed brand accent. */
 .zl-spark__line,
 .zl-chart__line {
   fill: none;
@@ -437,7 +433,6 @@ body {
   color: var(--zl-muted);
 }
 
-/* ── Focus hint: the one-line practice verdict from local telemetry ── */
 .zl-focus {
   margin: 0;
   font-size: 12px;
@@ -449,7 +444,6 @@ body {
   color: var(--zl-display);
 }
 
-/* ── Recent games list ──────────────────────────────────── */
 .zl-recent {
   display: flex;
   flex-direction: column;
@@ -494,6 +488,7 @@ body {
 
 .zl-game__sub {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 10px;
@@ -501,19 +496,7 @@ body {
   margin-top: 1px;
 }
 
-/* Status flag: steel-blue tint chip + steel text. */
-.zl-flag {
-  font-size: 9px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--zl-chip-text);
-  background: var(--zl-chip-bg);
-  padding: 1px 5px;
-  border-radius: 2px;
-}
-
-/* Per-game sync chip: steel tint when synced/pending, maroon tint on failure
-  . */
+.zl-flag,
 .zl-synctag {
   font-size: 9px;
   letter-spacing: 0.04em;
@@ -527,6 +510,7 @@ body {
   background: color-mix(in srgb, var(--zl-muted) 12%, transparent);
 }
 
+.zl-flag,
 .zl-synctag--ok {
   color: var(--zl-chip-text);
   background: var(--zl-chip-bg);
@@ -537,7 +521,6 @@ body {
   background: var(--zl-warn-bg);
 }
 
-/* Terminal revoked marker: quiet meta text, deliberately not a warning tone. */
 .zl-synctag--muted {
   color: var(--zl-faint);
   background: color-mix(in srgb, var(--zl-faint) 10%, transparent);
@@ -569,7 +552,6 @@ body {
   border-color: var(--zl-muted);
 }
 
-/* Destructive: red text + red border on hover, never a red fill. */
 .zl-btn--danger {
   color: var(--zl-accent);
 }
@@ -579,7 +561,6 @@ body {
   border-color: var(--zl-accent);
 }
 
-/* ── Capture-failed banner: maroon 8% tint + maroon text ── */
 .zl-banner {
   display: flex;
   align-items: center;
@@ -600,14 +581,11 @@ body {
   flex: none;
 }
 
-/* ── Footer ─────────────────────────────────────────────── */
 .zl-footer {
   padding: 12px 18px 15px;
   border-top: 1px solid var(--zl-divider);
 }
 
-/* Ghost button: maroon (or cream, dark) text + tinted border; hover is an 8%
-   tint, never a solid maroon fill. */
 .zl-sync {
   width: 100%;
   font-family: var(--zl-font-body);
@@ -643,7 +621,6 @@ body {
   color: var(--zl-warn-text);
 }
 
-/* Signed-in account row: status label + steel dot on the left, Unlink at right. */
 .zl-account {
   display: flex;
   align-items: center;
@@ -669,7 +646,6 @@ body {
   flex: none;
 }
 
-/* Leaderboard privacy: a compact checkbox row under the account status. */
 .zl-privacy {
   display: flex;
   align-items: center;

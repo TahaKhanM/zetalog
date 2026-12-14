@@ -1,13 +1,9 @@
-import { apiError, apiJson, readBearerToken } from '@/lib/http';
+import { extensionCors, apiError, apiJson, readBearerToken } from '@/lib/http';
 
 export const MIGRATE_LIMIT_PER_HOUR = 10;
 export const MIGRATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 
-export const MIGRATE_CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-};
+export const MIGRATE_CORS_HEADERS = extensionCors('POST', 'bearer');
 
 export interface MigrateHandlerDeps {
   readonly resolveLegacyUserId: (bearer: string) => Promise<string | null>;
@@ -15,7 +11,6 @@ export interface MigrateHandlerDeps {
   readonly createCredential: (userId: string) => Promise<string>;
 }
 
-/** Replace a valid legacy browser bearer with an independent extension credential. */
 export async function handleMigrate(request: Request, deps: MigrateHandlerDeps): Promise<Response> {
   const bearer = readBearerToken(request);
   if (bearer === null)

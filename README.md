@@ -1,80 +1,97 @@
-<p align="center"><img src="Assets/icons/icon-128.png" alt="ZetaLog" width="88" height="88" /></p>
-
 # ZetaLog
 
-[![ci](https://github.com/TahaKhanM/zetalog/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TahaKhanM/zetalog/actions/workflows/ci.yml)
+ZetaLog is a [Chrome extension](https://chromewebstore.google.com/detail/zetalog/bjleafpcpockiiblhkoddgomhkloaiab)
+with **about 100 users**. I built the first version in July and August 2026
+to find out which [Zetamac](https://arithmetic.zetamac.com/) problems slowed me down.
+It records games offline and shows where I corrected an answer or spent more time than usual.
 
-A Chrome extension and website for tracking [Zetamac](https://arithmetic.zetamac.com/) mental-arithmetic practice. The extension records games offline and shows score history. Linked accounts can sync games to personal dashboards and global or university leaderboards.
+Players can also submit games to the [global and university leaderboards](https://www.zetalog.co.uk).
+The server replays each answer before ranking a score.
 
-[Website](https://www.zetalog.co.uk) · [Chrome extension](https://chromewebstore.google.com/detail/zetalog/bjleafpcpockiiblhkoddgomhkloaiab)
+## Follow one game through the code
 
-![Extension score history and progress](docs/store/assets/02-recent-score-history.jpg)
+The page clears the answer box as soon as a player types the correct answer.
+The [recorder](apps/extension/lib/wiring.ts) captures the input before that happens,
+then observes the score change. An increase marks a new problem even if the same
+question appears twice in a row.
 
-## From recorded game to ranked score
+The [replay code](packages/shared/src/score.ts) solves each displayed problem and
+checks both the last input and the recorded answer. Only matches earn points.
+The extension and server run the same replay. The [practice analysis](packages/shared/src/analysis.ts)
+uses those solves to measure median times, corrections and time spent on each operation.
 
-The server does not rank a game from its claimed score alone. The extension records displayed problems, inputs and acceptance events. A shared TypeScript implementation solves each problem again and counts verified answers.
+The leaderboards accept only 30, 60 or 120 second games with the default settings.
+A correct answer can still belong to an impossible game. For example, `91 ÷ 13 = 7`
+is true, but the default generator draws its divisor from 2 through 12.
+It displays `(a × b) ÷ a`, so [validation](packages/shared/src/validation/problems.ts)
+checks the divisor and quotient against the two original ranges. Subtraction works
+the same way with `(a + b) − a`.
 
-| Component                                                    | What it handles                                                                                                 |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| [Score replay](packages/shared/src/score.ts)                 | Pairs problems with answers and recomputes the score from the event stream.                                     |
-| [Game validation](packages/shared/src/validation/verdict.ts) | Checks timestamps, problem ranges, event consistency and unusual input patterns. Suspicious games enter review. |
-| [Submission service](apps/web/lib/games/submit.ts)           | Separates validation from storage through an injected data-access interface.                                    |
-| [Database adapter](apps/web/lib/games/port.ts)               | Deduplicates uploads and checks quotas in one SQL operation, including concurrent retries.                      |
+### When a recording needs review
 
-The extension works before sign-in, so synchronisation handles old recordings, unreliable clocks and repeated requests. Database receipt times drive quotas. Local play times remain available for personal history.
+An impossible problem or a broken event timeline causes rejection. Unusual patterns
+go to a review queue. Two of the statistical checks are particularly useful on
+short games.
 
-Account linking uses Chrome Identity with an S256 PKCE challenge. The extension receives a revocable credential rather than the website's refresh token. Credential secrets are stored as hashes on the server. Linking requires Chrome 116 or later.
+- **Operand bias.** For a uniform integer from 2 through 12, the probability of a
+  draw at or below 7 is 6/11. ZetaLog computes the exact fraction for each range,
+  tests each position and pools the observations across operations. Two-sided
+  Hoeffding bounds account for the number of comparisons.
+- **Repetition.** If the most likely problem has probability at most `p`, the chance
+  of any problem appearing at least `c` times in `n` independent draws is bounded
+  by `C(n,c) × p^(c−1)`. The implementation updates the bound in log space. At
+  default settings `p = 1/4356`. Three identical problems cross the review
+  threshold in 23 draws, but it takes four in 24.
 
-Leaderboards support 30, 60 and 120-second games on default settings. University email verification adds a badge. Admin review and account erasure are also implemented.
+Each statistical family uses a threshold of `10⁻⁴` under a fixed sample size and
+independent draws. A real timer can stop a player after fewer difficult problems,
+so the live false-positive rate is unknown. [The tests](packages/shared/src/validation/problems-attacks.test.ts)
+replay 10,000 seeded games and check that every expected point survives.
+[Timing and personal-best rules](packages/shared/src/validation/verdict.ts) are
+heuristics. A browser under the player's control can fabricate consistent events.
+
+### From local storage to the leaderboard
+
+The [extension queue](apps/extension/lib/sync.ts) keeps retry schedules across
+worker restarts. Removal and restoration need only a game ID, even after the raw
+events have been pruned. Linking uses Chrome Identity and S256 PKCE.
+
+[Postgres](supabase/migrations/20260806090000_extension_sessions_and_game_challenges.sql)
+serialises submissions for each user, resolves duplicate game IDs before charging
+the hourly quota and rechecks exceptional scores against the current personal best.
+Quotas use receipt time so a delayed upload can retain its original play date.
+The dashboard reads the latest 1,000 submissions for analysis and checks lifetime
+bests separately when that window fills.
 
 ## Run locally
 
-Use **Node.js 24+** and **pnpm 10.30.3**, as declared in `package.json`.
+Use Node.js 24 or later and pnpm 10.30.3.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The verification build does not need production secrets. For a connected local web
-app, create its environment file in the app directory:
+This runs formatting, lint, type checks, tests and both production builds without
+service credentials. Load `apps/extension/.output/chrome-mv3` as an unpacked
+extension at `chrome://extensions`. Recording works signed out.
+
+To run the [Chromium tests](apps/extension/e2e) against local replicas, install the
+browser once and run the two offline suites.
 
 ```sh
-cp .env.example apps/web/.env.local
-pnpm --filter @zetalog/web dev
-```
-
-Set the Supabase URL, anonymous key and server-only service-role key in that file.
-Apply the migrations to a local Supabase instance or a separate development
-project, seed universities and configure authentication/email before testing
-account flows. The exact callback allowlist is documented in
-[Chrome Web Store setup](docs/store/CHROMEWEBSTORE.md). The extension needs no secrets.
-
-For extension development:
-
-```sh
-pnpm --filter @zetalog/extension dev
-# Or produce a loadable Chromium build:
-pnpm --filter @zetalog/extension build
-```
-
-Load `apps/extension/.output/chrome-mv3` as an unpacked extension at
-`chrome://extensions`, then play on Zetamac. Development linking requires the
-callback for that extension ID to be explicitly permitted; recording works signed out.
-
-## Verification
-
-`pnpm verify` checks formatting, lint, types and tests before building both applications. The shared package requires full statement, function, line and branch coverage. Separate suites exercise authentication, recording, retries and storage.
-
-```sh
-pnpm test:release-tooling
+pnpm exec playwright install chromium
 pnpm --filter @zetalog/extension exec playwright test e2e/extension.spec.ts e2e/link.spec.ts
 ```
 
-CI also starts a fresh database stack, applies migrations and runs database and browser tests. These require Docker and installed Playwright browsers. The [release checklist](docs/ops/release-readiness.md) covers extension packaging and connected account flows.
+See [local Supabase setup](supabase/README.md) for the web app, database tests and
+connected account flows. [CI](.github/workflows/ci.yml) also inspects the release
+ZIP and loads that same archive in Chromium.
 
-## Limits
+## Privacy and security
 
-Score replay establishes consistency with the submitted events. It cannot prove a person played the game because the player controls the browser and its telemetry. Fabricated streams may pass the heuristics and legitimate games may need review. Server-issued start challenges add evidence for online games while offline submissions remain supported.
+[How recording works](https://www.zetalog.co.uk/how-it-works) · [Privacy policy](https://www.zetalog.co.uk/privacy)
 
-[Contribution guide](CONTRIBUTING.md) · [Security reporting](SECURITY.md) · [Third-party licences](THIRD-PARTY-LICENSES.md)
+Report suspected vulnerabilities [privately on GitHub](https://github.com/TahaKhanM/zetalog/security/advisories/new).
+Include the affected version, impact and steps to reproduce with a test account.
+Leave out credentials, user data and session tokens.

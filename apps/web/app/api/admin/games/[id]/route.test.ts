@@ -15,9 +15,9 @@ function request(body: unknown): Request {
 
 function deps(over: Partial<AdminActionDeps> = {}): AdminActionDeps {
   return {
-    authenticate: vi.fn(async () => Promise.resolve('admin-1')),
-    isAdmin: vi.fn(async () => Promise.resolve(true)),
-    setGameStatus: vi.fn(async () => Promise.resolve(true)),
+    authenticate: vi.fn(() => Promise.resolve('admin-1')),
+    isAdmin: vi.fn(() => Promise.resolve(true)),
+    setGameStatus: vi.fn(() => Promise.resolve(true)),
     ...over,
   };
 }
@@ -27,7 +27,7 @@ describe('POST /api/admin/games/[id]', () => {
     const response = await handleAdminAction(
       request({ action: 'approve', reason: REVIEW_REASON }),
       GAME_ID,
-      deps({ authenticate: vi.fn(async () => Promise.resolve(null)) }),
+      deps({ authenticate: vi.fn(() => Promise.resolve(null)) }),
     );
     expect(response.status).toBe(401);
   });
@@ -36,7 +36,7 @@ describe('POST /api/admin/games/[id]', () => {
     const response = await handleAdminAction(
       request({ action: 'approve', reason: REVIEW_REASON }),
       GAME_ID,
-      deps({ isAdmin: vi.fn(async () => Promise.resolve(false)) }),
+      deps({ isAdmin: vi.fn(() => Promise.resolve(false)) }),
     );
     expect(response.status).toBe(403);
   });
@@ -51,7 +51,7 @@ describe('POST /api/admin/games/[id]', () => {
   });
 
   it('requires a meaningful review reason before writing', async () => {
-    const setGameStatus = vi.fn(async () => Promise.resolve(true));
+    const setGameStatus = vi.fn(() => Promise.resolve(true));
     for (const body of [
       { action: 'approve' },
       { action: 'approve', reason: '  ' },
@@ -65,7 +65,7 @@ describe('POST /api/admin/games/[id]', () => {
   });
 
   it('approves a quarantined game to accepted', async () => {
-    const setGameStatus = vi.fn(async () => Promise.resolve(true));
+    const setGameStatus = vi.fn(() => Promise.resolve(true));
     const response = await handleAdminAction(
       request({ action: 'approve', reason: REVIEW_REASON }),
       GAME_ID,
@@ -89,13 +89,13 @@ describe('POST /api/admin/games/[id]', () => {
     const response = await handleAdminAction(
       request({ action: 'approve', reason: REVIEW_REASON }),
       GAME_ID,
-      deps({ setGameStatus: vi.fn(async () => Promise.resolve(false)) }),
+      deps({ setGameStatus: vi.fn(() => Promise.resolve(false)) }),
     );
     expect(response.status).toBe(404);
   });
 
   it('returns 400 for a malformed UUID before review writes', async () => {
-    const setGameStatus = vi.fn(async () => Promise.resolve(true));
+    const setGameStatus = vi.fn(() => Promise.resolve(true));
     const response = await handleAdminAction(
       request({ action: 'approve', reason: REVIEW_REASON }),
       'not-a-uuid',

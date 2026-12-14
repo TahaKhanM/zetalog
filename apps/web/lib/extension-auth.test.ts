@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { sha256Hex } from './hash';
 import type { Db } from './supabase/database';
 import {
   AUTHORIZATION_CODE_TTL_MS,
@@ -10,7 +11,6 @@ import {
   createExtensionAuthorizationCode,
   createExtensionCredential,
   createGameChallenge,
-  hashExtensionSecret,
   redeemExtensionAuthorizationCode,
   revokeExtensionCredential,
   userIdFromApiBearer,
@@ -24,18 +24,8 @@ const CODE_CHALLENGE = 'a'.repeat(43);
 const CODE_VERIFIER = 'a'.repeat(43);
 
 describe('extension secrets', () => {
-  it('hashes deterministically without retaining the plaintext', () => {
-    const secret = 'zlx_secret';
-    expect(hashExtensionSecret(secret)).toHaveLength(64);
-    expect(hashExtensionSecret(secret)).toBe(hashExtensionSecret(secret));
-    expect(hashExtensionSecret(secret)).not.toContain(secret);
-  });
-
   it('stores only a hash for a short-lived PKCE-bound authorization code', async () => {
-    const insert = vi.fn((row: unknown) => {
-      void row;
-      return Promise.resolve({ error: null });
-    });
+    const insert = vi.fn().mockResolvedValue({ error: null });
     const service = { from: vi.fn(() => ({ insert })) } as unknown as Db;
     const now = 1_700_000_000_000;
     const code = await createExtensionAuthorizationCode(
@@ -48,7 +38,7 @@ describe('extension secrets', () => {
 
     expect(code.startsWith(EXTENSION_AUTHORIZATION_CODE_PREFIX)).toBe(true);
     expect(insert).toHaveBeenCalledWith({
-      code_hash: hashExtensionSecret(code),
+      code_hash: sha256Hex(code),
       user_id: USER_ID,
       code_challenge: CODE_CHALLENGE,
       redirect_uri: REDIRECT_URI,
@@ -59,39 +49,37 @@ describe('extension secrets', () => {
   });
 
   it('stores only an independent credential hash', async () => {
-    const insert = vi.fn((row: unknown) => {
-      void row;
-      return Promise.resolve({ error: null });
-    });
+    const insert = vi.fn().mockResolvedValue({ error: null });
     const service = { from: vi.fn(() => ({ insert })) } as unknown as Db;
     const token = await createExtensionCredential(service, USER_ID, 1000);
 
     expect(token.startsWith(EXTENSION_TOKEN_PREFIX)).toBe(true);
-    expect(insert.mock.calls[0]?.[0]).toMatchObject({
-      user_id: USER_ID,
-      token_hash: hashExtensionSecret(token),
-    });
+    expect(insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_id: USER_ID,
+        token_hash: sha256Hex(token),
+      }),
+    );
     expect(JSON.stringify(insert.mock.calls)).not.toContain(token);
   });
 
   it('stores a hashed, time-bounded game nonce', async () => {
-    const single = vi.fn(async () => Promise.resolve({ error: null, data: { id: ROW_ID } }));
+    const single = vi.fn().mockResolvedValue({ error: null, data: { id: ROW_ID } });
     const select = vi.fn(() => ({ single }));
-    const insert = vi.fn((row: unknown) => {
-      void row;
-      return { select };
-    });
+    const insert = vi.fn().mockReturnValue({ select });
     const service = { from: vi.fn(() => ({ insert })) } as unknown as Db;
     const now = 10_000;
     const challenge = await createGameChallenge(service, USER_ID, now);
 
     expect(challenge.challengeId).toBe(ROW_ID);
-    expect(insert.mock.calls[0]?.[0]).toMatchObject({
-      user_id: USER_ID,
-      nonce_hash: hashExtensionSecret(challenge.nonce),
-      issued_at: new Date(now).toISOString(),
-      start_expires_at: new Date(now + GAME_START_WINDOW_MS).toISOString(),
-    });
+    expect(insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_id: USER_ID,
+        nonce_hash: sha256Hex(challenge.nonce),
+        issued_at: new Date(now).toISOString(),
+        start_expires_at: new Date(now + GAME_START_WINDOW_MS).toISOString(),
+      }),
+    );
     expect(JSON.stringify(insert.mock.calls)).not.toContain(challenge.nonce);
   });
 });
@@ -116,7 +104,7 @@ describe('extension authorization-code lifecycle', () => {
   });
 
   it('redeems a code through the atomic PKCE database function', async () => {
-    const rpc = vi.fn(async () => Promise.resolve({ error: null, data: [USER_ID] }));
+    const rpc = vi.fn().mockResolvedValue({ error: null, data: [USER_ID] });
     const service = { rpc } as unknown as Db;
     const code = `${EXTENSION_AUTHORIZATION_CODE_PREFIX}code`;
     const linked = await redeemExtensionAuthorizationCode(
@@ -132,17 +120,17 @@ describe('extension authorization-code lifecycle', () => {
     expect(rpc).toHaveBeenCalledWith(
       'redeem_extension_authorization_code',
       expect.objectContaining({
-        p_code_hash: hashExtensionSecret(code),
+        p_code_hash: sha256Hex(code),
         p_code_verifier: CODE_VERIFIER,
         p_redirect_uri: REDIRECT_URI,
-        p_token_hash: hashExtensionSecret(linked?.credential ?? ''),
+        p_token_hash: sha256Hex(linked?.credential ?? ''),
       }),
     );
   });
 
   it('returns null for an expired, already-used, or PKCE-mismatched code', async () => {
     const service = {
-      rpc: vi.fn(async () => Promise.resolve({ error: null, data: null })),
+      rpc: vi.fn().mockResolvedValue({ error: null, data: null }),
     } as unknown as Db;
     expect(
       await redeemExtensionAuthorizationCode(
@@ -160,22 +148,21 @@ describe('extension bearer lifecycle', () => {
     lookup: { error: unknown; data: unknown },
     revokedRows: unknown[] = [{ id: ROW_ID }],
   ) {
-    const maybeSingle = vi.fn(async () => Promise.resolve(lookup));
+    const maybeSingle = vi.fn().mockResolvedValue(lookup);
     const lookupIs = vi.fn(() => ({ maybeSingle }));
     const lookupEq = vi.fn(() => ({ is: lookupIs }));
     const selectLookup = vi.fn(() => ({ eq: lookupEq }));
 
-    const selectUpdate = vi.fn(async () => Promise.resolve({ error: null, data: revokedRows }));
+    const selectUpdate = vi.fn().mockResolvedValue({ error: null, data: revokedRows });
     const updateIs = vi.fn(() => ({ select: selectUpdate }));
     const successfulUpdate = Promise.resolve({ error: null });
     const updateEq = vi.fn(() => ({
       is: updateIs,
       then: successfulUpdate.then.bind(successfulUpdate),
     }));
-    const update = vi.fn((values: Record<string, string>) => {
-      void values;
-      return { eq: updateEq };
-    });
+    const update = vi
+      .fn<(values: Record<string, string>) => { eq: typeof updateEq }>()
+      .mockReturnValue({ eq: updateEq });
     const from = vi.fn(() => ({ select: selectLookup, update }));
     return { service: { from } as unknown as Db, update };
   }
@@ -185,10 +172,10 @@ describe('extension bearer lifecycle', () => {
       error: null,
       data: { id: ROW_ID, user_id: USER_ID },
     });
-    expect(await userIdFromApiBearer(service, `${EXTENSION_TOKEN_PREFIX}token`)).toBe(USER_ID);
-    const lastUsedUpdate = update.mock.calls[0]?.[0];
-    expect(Object.keys(lastUsedUpdate ?? {})).toEqual(['last_used_at']);
-    expect(typeof lastUsedUpdate?.last_used_at).toBe('string');
+    expect(await userIdFromApiBearer(service, `${EXTENSION_TOKEN_PREFIX}token`, 1000)).toBe(
+      USER_ID,
+    );
+    expect(update).toHaveBeenCalledWith({ last_used_at: new Date(1000).toISOString() });
   });
 
   it('rejects missing/revoked opaque credentials', async () => {
@@ -197,9 +184,7 @@ describe('extension bearer lifecycle', () => {
   });
 
   it('keeps accepting a valid legacy JWT during the migration window', async () => {
-    const getUser = vi.fn(async () =>
-      Promise.resolve({ error: null, data: { user: { id: USER_ID } } }),
-    );
+    const getUser = vi.fn().mockResolvedValue({ error: null, data: { user: { id: USER_ID } } });
     const service = { auth: { getUser } } as unknown as Db;
     expect(await userIdFromApiBearer(service, 'legacy-jwt', LEGACY_API_SUNSET_MS - 1)).toBe(
       USER_ID,
@@ -215,9 +200,7 @@ describe('extension bearer lifecycle', () => {
   });
 
   it('limits the migration-only legacy resolver to JWTs before the cutoff', async () => {
-    const getUser = vi.fn(async () =>
-      Promise.resolve({ error: null, data: { user: { id: USER_ID } } }),
-    );
+    const getUser = vi.fn().mockResolvedValue({ error: null, data: { user: { id: USER_ID } } });
     const service = { auth: { getUser } } as unknown as Db;
     expect(await userIdFromLegacyBearer(service, 'legacy-jwt', LEGACY_API_SUNSET_MS - 1)).toBe(
       USER_ID,
@@ -237,9 +220,7 @@ describe('extension bearer lifecycle', () => {
     expect(await revokeExtensionCredential(active.service, `${EXTENSION_TOKEN_PREFIX}token`)).toBe(
       true,
     );
-    const revokedUpdate = active.update.mock.calls[0]?.[0];
-    expect(Object.keys(revokedUpdate ?? {})).toEqual(['revoked_at']);
-    expect(typeof revokedUpdate?.revoked_at).toBe('string');
+    expect(typeof active.update.mock.calls[0]?.[0].revoked_at).toBe('string');
 
     const missing = credentialService({ error: null, data: null }, []);
     expect(

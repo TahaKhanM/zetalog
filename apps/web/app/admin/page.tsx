@@ -17,11 +17,7 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = { title: 'Review queue' };
 
-/**
- * `/admin` — the quarantine review queue. Gated on the caller's own
- * `is_admin`; the queue itself is read with the service client because RLS hides
- * other users' games. Each card recomputes per-problem solve times server-side.
- */
+// Check the caller's own profile before using the service client to read the queue.
 export default async function AdminPage(): Promise<React.JSX.Element> {
   const supabase = await createClient();
   const userId = await userIdFromCookies(supabase);
@@ -107,7 +103,6 @@ function AdminCard({ game, now }: { game: AdminGameRow; now: number }): React.JS
   );
 }
 
-/** Per-problem solve times as thin bars; sub-human (<250ms) bars in maroon. */
 function SolveBars({ solves }: { solves: readonly number[] }): React.JSX.Element {
   if (solves.length === 0) {
     return <p className="meta">No solved problems in the event stream.</p>;

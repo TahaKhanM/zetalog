@@ -1,10 +1,6 @@
 import type { Db } from './supabase/database';
 
-/**
- * Resolve the authenticated user id from a Supabase client, or null. Both
- * helpers use `getUser()` (which verifies the token against the auth server)
- * rather than trusting a decoded session.
- */
+// Use getUser to verify the token with the auth server.
 
 /** The user id behind a bearer JWT (extension requests), or null if invalid. */
 export async function userIdFromBearer(client: Db, token: string): Promise<string | null> {

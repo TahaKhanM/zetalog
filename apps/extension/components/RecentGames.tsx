@@ -7,29 +7,27 @@ import type { StoredGame } from '../lib/store.js';
 interface RecentGamesProps {
   readonly games: readonly StoredGame[];
   readonly nowMs: number;
+  readonly linkedUserId: string | null;
   readonly onRestore: (id: string) => void;
   readonly onRemove: (id: string) => void;
 }
 
-/** A short status/quarantine flag, or null for a plain kept game. */
 function flagLabel(game: StoredGame): string | null {
+  if (game.status === 'removed') return 'Removed';
   if (game.telemetryPruned === true) return 'Archived locally';
   if (game.quarantineReason === 'restart') return 'Restart';
   if (game.quarantineReason === 'outlier') return 'Outlier';
   if (game.status === 'capture_failed') return 'Capture failed';
-  if (game.status === 'removed') return 'Removed';
   return null;
 }
 
-/** A per-game leaderboard-sync chip, or null when signed out (no sync bookkeeping). */
-export function syncTag(
+function syncTag(
   game: StoredGame,
 ): { label: string; tone: 'pending' | 'ok' | 'fail' | 'muted' } | null {
   const sync = game.sync;
   if (sync === undefined) return null;
   if (sync.state === 'pending') return { label: 'Syncing…', tone: 'pending' };
   if (sync.state === 'failed') return { label: 'Sync failed', tone: 'fail' };
-  // Terminal after a completed server-side removal — informational, not an error.
   if (sync.state === 'revoked') return { label: 'Revoked', tone: 'muted' };
   switch (sync.outcome) {
     case 'quarantined':
@@ -43,12 +41,6 @@ export function syncTag(
   }
 }
 
-/**
- * The recent-games list (10 most recent, any status). Non-kept
- * scores are greyed and struck through; each row carries its config, relative
- * time, a quarantine/status flag, and Restore / Remove actions. Remove is the
- * only destructive control, so it is the sole red element.
- */
 export function RecentGames(props: RecentGamesProps): JSX.Element {
   const { games, nowMs, onRestore, onRemove } = props;
 
@@ -57,7 +49,10 @@ export function RecentGames(props: RecentGamesProps): JSX.Element {
       {games.map((game) => {
         const inactive = game.status !== 'kept';
         const flag = flagLabel(game);
-        const tag = syncTag(game);
+        const tag =
+          props.linkedUserId === game.ownerUserId && props.linkedUserId !== null
+            ? syncTag(game)
+            : null;
         const serverModerated =
           game.sync?.outcome === 'quarantined' || game.sync?.outcome === 'rejected';
         const showRestore =
@@ -77,7 +72,7 @@ export function RecentGames(props: RecentGamesProps): JSX.Element {
               <div className="zl-game__sub">
                 <span className="zl-num">{relativeTime(game.savedAtMs, nowMs)}</span>
                 {flag === null ? null : <span className="zl-flag">{flag}</span>}
-                {tag === null ? null : (
+                {tag === null || tag.label === flag ? null : (
                   <span className={`zl-synctag zl-synctag--${tag.tone}`}>{tag.label}</span>
                 )}
               </div>
@@ -109,6 +104,15 @@ export function RecentGames(props: RecentGamesProps): JSX.Element {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+export function CaptureFailedBanner(): JSX.Element {
+  return (
+    <div className="zl-banner" role="status">
+      <span className="zl-banner__dot" />
+      <span>Recorder needs an update. Recent games may be missing.</span>
     </div>
   );
 }

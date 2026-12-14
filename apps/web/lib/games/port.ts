@@ -1,16 +1,10 @@
+import { PB_JUMP_MIN_HISTORY } from '@zetalog/shared';
 import { z } from 'zod';
 
 import { gameStatusSchema } from '../db/rows';
-import { hashExtensionSecret } from '../extension-auth';
+import { sha256Hex } from '../hash';
 import type { Db } from '../supabase/database';
 import type { PersistedGame, SubmitPort } from './submit';
-
-/**
- * The concrete {@link SubmitPort} over the service-role client. This is where
- * the pure pipeline meets the database: rate-limit counting, accepted-score
- * history, and the idempotent insert (`on conflict do nothing`, resolving to
- * the existing row on collision).
- */
 
 const persistedRowSchema = z.object({
   id: z.uuid(),
@@ -58,7 +52,10 @@ export function createSubmitPort(service: Db): SubmitPort {
         .select('server_score')
         .eq('user_id', userId)
         .eq('rankable_duration', duration)
-        .eq('status', 'accepted');
+        .eq('status', 'accepted')
+        // The rule needs the maximum and whether the history threshold is met.
+        .order('server_score', { ascending: false })
+        .limit(PB_JUMP_MIN_HISTORY);
       if (error !== null) throw new Error(`getAcceptedScores: ${error.message}`);
       return z
         .array(z.object({ server_score: z.number().int().nonnegative() }))
@@ -72,7 +69,7 @@ export function createSubmitPort(service: Db): SubmitPort {
         .select('id, issued_at, start_expires_at')
         .eq('id', evidence.challengeId)
         .eq('user_id', userId)
-        .eq('nonce_hash', hashExtensionSecret(evidence.nonce))
+        .eq('nonce_hash', sha256Hex(evidence.nonce))
         .is('consumed_at', null)
         .maybeSingle();
       if (result.error !== null || result.data === null) return null;
@@ -84,11 +81,12 @@ export function createSubmitPort(service: Db): SubmitPort {
       // Accommodate ordinary device clock skew. Invalid evidence is ignored so
       // a legitimate offline/clock-skewed game still follows the agreed checks.
       const skewMs = 5 * 60 * 1000;
+      if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt)) return null;
       if (startedAtMs < issuedAt - skewMs || startedAtMs > expiresAt + skewMs) return null;
       return parsed.id;
     },
 
-    async insertGame(game, rateSinceMs = Date.now() - 60 * 60 * 1000, rateLimit = 60) {
+    async insertGame(game, rateSinceMs, rateLimit) {
       const inserted = await service.rpc('submit_game_atomic', {
         p_user_id: game.userId,
         p_client_game_id: game.clientGameId,
@@ -105,8 +103,7 @@ export function createSubmitPort(service: Db): SubmitPort {
         p_rate_limit: rateLimit,
       });
       if (inserted.error !== null) throw new Error(`insertGame: ${inserted.error.message}`);
-      const row = z.array(atomicSubmitRowSchema).parse(inserted.data)[0];
-      if (row === undefined) throw new Error('insertGame: empty atomic response');
+      const [row] = z.tuple([atomicSubmitRowSchema]).parse(inserted.data);
       if (row.result === 'rate-limited') return null;
       if (row.id === null || row.outcome === null || row.server_score === null)
         throw new Error('insertGame: incomplete atomic response');

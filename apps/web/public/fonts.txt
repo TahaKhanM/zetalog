@@ -1,21 +1,9 @@
-# Third-party licenses
+ZetaLog uses Archivo, Spline Sans and Azeret Mono under the SIL Open Font License.
 
-ZetaLog bundles and self-hosts the following fonts (via the `@fontsource`
-packages). Each is licensed under the **SIL Open Font License, Version 1.1**,
-whose full text is reproduced once below. No font is sold on its own, and each
-distributed copy carries this notice, as the license requires.
+Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
+Copyright 2021 The Spline Sans Project Authors (https://github.com/SorkinType/SplineSans)
+Copyright 2021 The Azeret Project Authors (https://github.com/displaay/azeret)
 
-| Font             | Copyright                                                                                 | License     |
-| ---------------- | ----------------------------------------------------------------------------------------- | ----------- |
-| Archivo Variable | Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)      | SIL OFL 1.1 |
-| Spline Sans      | Copyright 2021 The Spline Sans Project Authors (https://github.com/SorkinType/SplineSans) | SIL OFL 1.1 |
-| Azeret Mono      | Copyright 2021 The Azeret Project Authors (https://github.com/displaay/azeret)            | SIL OFL 1.1 |
-
----
-
-## SIL Open Font License, Version 1.1
-
-```
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 -----------------------------------------------------------
@@ -102,4 +90,3 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
-```

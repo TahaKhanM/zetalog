@@ -7,12 +7,16 @@ describe('safeNext', () => {
     expect(safeNext('/link?source=popup#handoff')).toBe('/link?source=popup#handoff');
   });
 
-  it.each(['//attacker.example', '/\\attacker.example', 'https://attacker.example', 'me'])(
-    'rejects an external or relative target: %s',
-    (value) => {
-      expect(safeNext(value)).toBe('/me');
-    },
-  );
+  it.each([
+    '//attacker.example',
+    '/\\attacker.example',
+    'https://attacker.example',
+    'me',
+    '/.//example.org',
+    '/a/%2e%2e//example.org',
+  ])('rejects an external or relative target: %s', (value) => {
+    expect(safeNext(value)).toBe('/me');
+  });
 
   it('uses the requested fallback when no target is supplied', () => {
     expect(safeNext(undefined, '/link')).toBe('/link');

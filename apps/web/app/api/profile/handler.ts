@@ -1,22 +1,9 @@
-import { apiError, apiJson, readJsonBody } from '@/lib/http';
-import { displayNameSchema } from '@/lib/profile';
 import { z } from 'zod';
 
-/**
- * The testable core of `/api/profile`: read the profile flags (GET), or
- * change the display name (validated against the same rule as the DB CHECK,
- * unique violation mapped to 409), the `independent` flag ("not at a
- * university"), or the `leaderboardOptOut` flag (keep scores off the public
- * boards) — any combination (POST). The extension calls this cross-origin with
- * a bearer token, so every response carries permissive CORS headers.
- */
+import { extensionCors, apiError, apiJson, readJsonBody, jsonBodyError } from '@/lib/http';
+import { displayNameSchema } from '@/lib/profile';
 
-/** The extension reaches this cross-origin with a bearer JWT, so it is CORS-open. */
-export const CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-};
+export const CORS_HEADERS = extensionCors('GET, POST', 'bearer');
 
 const bodySchema = z
   .object({
@@ -32,28 +19,17 @@ const bodySchema = z
     { message: 'Nothing to change.' },
   );
 
-/** The profile flags the account page and the extension popup read back. */
 export interface ProfileView {
   readonly displayName: string | null;
   readonly independent: boolean;
   readonly leaderboardOptOut: boolean;
 }
 
-/** Injected dependencies for the POST handler. */
 export interface ProfilePostDeps {
   authenticate: () => Promise<string | null>;
-  /** Persist all requested fields in one database transaction. */
-  updateProfile: (
-    userId: string,
-    changes: {
-      displayName?: string | undefined;
-      independent?: boolean | undefined;
-      leaderboardOptOut?: boolean | undefined;
-    },
-  ) => Promise<'ok' | 'taken'>;
+  updateProfile: (userId: string, changes: z.infer<typeof bodySchema>) => Promise<'ok' | 'taken'>;
 }
 
-/** Injected dependencies for the GET handler. */
 export interface ProfileGetDeps {
   authenticate: () => Promise<string | null>;
   readProfile: (userId: string) => Promise<ProfileView | null>;
@@ -81,20 +57,18 @@ export async function handleProfilePost(
   }
 
   const body = await readJsonBody(request);
-  if (!body.ok && body.reason === 'payload-too-large') {
-    return apiError(413, 'payload-too-large', 'Request body is too large.', CORS_HEADERS);
-  }
-  if (!body.ok) {
-    return apiError(400, 'bad-request', 'Request body must be JSON.', CORS_HEADERS);
-  }
+  if (!body.ok) return jsonBodyError(body.reason, CORS_HEADERS);
   const parsed = bodySchema.safeParse(body.value);
   if (!parsed.success) {
-    return apiError(
-      400,
-      'invalid-name',
-      '3 to 15 characters: letters, digits and underscores.',
-      CORS_HEADERS,
-    );
+    if (parsed.error.issues.some((issue) => issue.path[0] === 'displayName')) {
+      return apiError(
+        400,
+        'invalid-name',
+        'Use 3 to 15 letters, digits or underscores.',
+        CORS_HEADERS,
+      );
+    }
+    return apiError(400, 'bad-request', 'Choose a profile setting to change.', CORS_HEADERS);
   }
 
   const result = await deps.updateProfile(userId, parsed.data);

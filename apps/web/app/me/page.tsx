@@ -4,8 +4,8 @@ import { redirect } from 'next/navigation';
 
 import { buildAnalysis } from '@/lib/analysis';
 import { userIdFromCookies } from '@/lib/auth';
-import { getOwnGames, getProfile, getUniversityById } from '@/lib/db/queries';
-import { personalBests, projectGame } from '@/lib/me';
+import { getOwnGames, getPersonalBests, getProfile, getUniversityById } from '@/lib/db/queries';
+import { projectGame } from '@/lib/me';
 import { createClient } from '@/lib/supabase/server';
 
 import { Avatar } from '../_components/Avatar';
@@ -18,11 +18,6 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = { title: 'My progress' };
 
-/**
- * `/me` — the private progress dashboard: personal bests, the trend
- * chart, in-depth per-problem analysis, and history. Account settings live at
- * `/account`; this page is purely about the numbers.
- */
 export default async function MePage(): Promise<React.JSX.Element> {
   const supabase = await createClient();
   const userId = await userIdFromCookies(supabase);
@@ -34,14 +29,16 @@ export default async function MePage(): Promise<React.JSX.Element> {
   ]);
 
   const games = gameRows.map(projectGame);
-  const bests = personalBests(games);
+  const [bests, university] = await Promise.all([
+    getPersonalBests(supabase, userId, games),
+    profile?.university_id != null && profile.uni_verified_at != null
+      ? getUniversityById(supabase, profile.university_id)
+      : null,
+  ]);
   const history = games.filter((game) => game.status !== 'user_removed');
   const analysis = buildAnalysis(gameRows);
   const displayName = profile?.display_name ?? null;
-  const university =
-    profile?.university_id != null && profile.uni_verified_at != null
-      ? await getUniversityById(supabase, profile.university_id)
-      : null;
+  const now = Date.now();
 
   return (
     <div className="me">
@@ -96,7 +93,7 @@ export default async function MePage(): Promise<React.JSX.Element> {
 
       <section className="card card--pad me__section" aria-label="Trend">
         <h2 className="me__h2">Trend</h2>
-        <ProgressChart games={games} />
+        <ProgressChart games={history} now={now} />
       </section>
 
       {analysis !== null ? (
@@ -113,7 +110,7 @@ export default async function MePage(): Promise<React.JSX.Element> {
 
       <section className="me__section" aria-label="History">
         <h2 className="me__h2">History</h2>
-        <HistoryTable games={history} />
+        <HistoryTable games={history} now={now} />
       </section>
     </div>
   );

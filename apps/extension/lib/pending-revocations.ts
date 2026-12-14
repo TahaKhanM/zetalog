@@ -1,7 +1,7 @@
 import { type Result } from '@zetalog/shared';
-import { z } from 'zod';
 
-import { type ApiError } from './api.js';
+import type { ApiError } from './api.js';
+import { createSerialQueue } from './single-flight.js';
 
 /**
  * Stored only in `browser.storage.local`, whose access level the background
@@ -18,48 +18,29 @@ export interface PendingRevocationStorage {
 /** An explicit credential revoker, supplied by the API client. */
 export type CredentialRevoker = (token: string) => Promise<Result<null, ApiError>>;
 
-const pendingTokenSchema = z.string().min(1);
-
-/**
- * Durable unlink revocations. A local unlink is immediate, but an opaque
- * extension credential must remain here until the server has either revoked it
- * or confirmed it is already unusable. This covers offline and 5xx unlinks
- * without retaining a signed-in session or exposing any UI friction.
- */
+// An offline unlink retains the credential until the server confirms it is unusable.
 export interface PendingRevocationStore {
   /** Add a credential once; callers may enqueue the same token repeatedly. */
   enqueue(token: string): Promise<void>;
   /** Attempt every retained credential and forget terminal results only. */
   retry(revoke: CredentialRevoker): Promise<void>;
-  /** Test/diagnostic read; production callers need only enqueue and retry. */
+  /** The worker keeps its retry alarm active while any credentials remain. */
   read(): Promise<readonly string[]>;
 }
 
 export function createPendingRevocationStore(
   area: PendingRevocationStorage,
 ): PendingRevocationStore {
-  // `storage.local` offers no compare-and-swap. Serialize only each
-  // read-modify-write mutation (not the network request itself), so two rapid
-  // unlinks cannot overwrite one another and unlink remains responsive.
-  let mutationTail: Promise<void> = Promise.resolve();
-
-  function mutate<T>(operation: () => Promise<T>): Promise<T> {
-    const next = mutationTail.then(operation, operation);
-    mutationTail = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
-  }
+  // Serialize local writes without making an unlink wait on a network request.
+  const mutate = createSerialQueue();
 
   async function read(): Promise<readonly string[]> {
     const raw = await area.get(PENDING_REVOCATIONS_KEY);
     const value = raw[PENDING_REVOCATIONS_KEY];
     if (!Array.isArray(value)) return [];
-    const valid = value.flatMap((candidate) => {
-      const parsed = pendingTokenSchema.safeParse(candidate);
-      return parsed.success ? [parsed.data] : [];
-    });
+    const valid = value.filter(
+      (token): token is string => typeof token === 'string' && token.length > 0,
+    );
     return [...new Set(valid)];
   }
 
@@ -89,9 +70,6 @@ export function createPendingRevocationStore(
       const terminal = new Set<string>();
       for (const token of await read()) {
         const result = await revoke(token);
-        // `revokeCredential` represents 200, 401, and 404 as success. A
-        // network failure and every 5xx result remain durable for the next
-        // service-worker start or retry alarm.
         if (result.ok) terminal.add(token);
       }
       if (terminal.size > 0) await remove(terminal);

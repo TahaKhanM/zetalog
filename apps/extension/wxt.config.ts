@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'wxt';
 
 export default defineConfig({
@@ -7,12 +8,7 @@ export default defineConfig({
     description: 'Track your Zetamac scores and compare them on a worldwide leaderboard.',
     // `launchWebAuthFlow` keeps an MV3 worker alive reliably from Chrome 116.
     minimum_chrome_version: '116',
-    // `alarms` powers retry drains; `unlimitedStorage` prevents legitimate
-    // offline telemetry from hitting Chrome's 10 MB local quota (it carries no
-    // permission warning); `identity` owns the browser redirect and likewise
-    // carries no install warning. The
-    // content-script origins (Zetamac + the /link pages) are declared per
-    // entrypoint, so no host_permissions are needed.
+    // Keep pending games offline until the next alarm can retry the upload.
     permissions: ['storage', 'alarms', 'unlimitedStorage', 'identity'],
     icons: {
       16: '/icon-16.png',
@@ -23,11 +19,13 @@ export default defineConfig({
     },
   },
   hooks: {
-    // The link content script declares a localhost match so the account-link
-    // button is testable against a local web app (`wxt dev` / `wxt build
-    // --mode development`). The PUBLISHED build must ship only the production
-    // origin, so every localhost match is stripped from the generated manifest
-    // outside development mode.
+    'build:publicAssets': (wxt, files) => {
+      files.push({
+        absoluteSrc: resolve(wxt.config.root, '../web/public/fonts.txt'),
+        relativeDest: 'fonts.txt',
+      });
+    },
+    // Only local builds may link an account through localhost.
     'build:manifestGenerated': (wxt, manifest) => {
       if (wxt.config.mode === 'development') return;
       for (const script of manifest.content_scripts ?? []) {

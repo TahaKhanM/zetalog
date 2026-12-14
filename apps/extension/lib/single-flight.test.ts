@@ -1,36 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { singleFlight } from './single-flight.js';
-
-/** A manually-resolvable promise plus its settlers. */
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve: (v: T) => void;
-  reject: (e: Error) => void;
-} {
-  let resolve!: (v: T) => void;
-  let reject!: (e: Error) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+import { createSerialQueue, singleFlight } from './single-flight.js';
 
 describe('singleFlight', () => {
   it('shares one in-flight invocation between concurrent callers', async () => {
     let calls = 0;
-    const gate = deferred<number>();
-    const run = singleFlight(() => {
-      calls += 1;
-      return gate.promise;
-    });
+    const run = singleFlight(() => Promise.resolve(++calls));
 
     const first = run();
     const second = run();
-    gate.resolve(7);
-
-    expect(await Promise.all([first, second])).toEqual([7, 7]);
+    expect(await Promise.all([first, second])).toEqual([1, 1]);
     expect(calls).toBe(1);
   });
 
@@ -48,19 +27,25 @@ describe('singleFlight', () => {
 
   it('propagates a rejection to every concurrent caller and then resets', async () => {
     let calls = 0;
-    const gate = deferred<never>();
     const run = singleFlight(() => {
       calls += 1;
-      return calls === 1 ? gate.promise : Promise.resolve(1 as never);
+      return calls === 1 ? Promise.reject(new Error('boom')) : Promise.resolve(1);
     });
 
     const first = run();
     const second = run();
-    gate.reject(new Error('boom'));
 
     await expect(first).rejects.toThrow('boom');
     await expect(second).rejects.toThrow('boom');
     await expect(run()).resolves.toBe(1); // a fresh flight after failure
     expect(calls).toBe(2);
   });
+});
+
+it('runs a later operation even when its predecessor fails', async () => {
+  const queue = createSerialQueue();
+  const first = queue(() => Promise.reject(new Error('storage unavailable')));
+  const next = queue(() => Promise.resolve(4));
+  await expect(first).rejects.toThrow('storage unavailable');
+  await expect(next).resolves.toBe(4);
 });

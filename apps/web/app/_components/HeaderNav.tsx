@@ -4,84 +4,14 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
-import { createClient } from '@/lib/supabase/browser';
-
 import { Avatar } from './Avatar';
 import { ThemeToggle } from './ThemeToggle';
-
-/**
- * Header nav + auth chip. Client-side on purpose: it reads the session in an
- * effect (never during render), so the root layout stays static-safe and the
- * zero-env build never touches `clientEnv`. Links are set as an exam-paper
- * index — small maroon numerals before quiet titles; the account chip carries
- * a monogram avatar and links to `/account`.
- */
-
-type AuthState =
-  | { readonly status: 'loading' }
-  | { readonly status: 'signed-out' }
-  | { readonly status: 'signed-in'; readonly displayName: string | null };
-
-function stringOf(row: Record<string, unknown> | null, key: string): string | null {
-  const value = row?.[key];
-  return typeof value === 'string' ? value : null;
-}
+import { useViewer, type Viewer } from './ViewerProvider';
 
 export function HeaderNav(): React.JSX.Element {
   const pathname = usePathname();
-  const [auth, setAuth] = useState<AuthState>({ status: 'loading' });
+  const { viewer } = useViewer();
   const [menuOpen, setMenuOpen] = useState(false);
-
-  useEffect(() => {
-    const supabase = createClient();
-    let active = true;
-
-    // Session (not getUser) drives a display-only chip: it is properly typed
-    // `Session | null`, and RLS still guards the profile read. Not an authz call.
-    async function loadProfile(userId: string): Promise<void> {
-      const { data } = await supabase
-        .from('profiles')
-        .select('display_name')
-        .eq('id', userId)
-        .maybeSingle();
-      if (active) {
-        setAuth({ status: 'signed-in', displayName: stringOf(data, 'display_name') });
-      }
-    }
-
-    async function init(): Promise<void> {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!active) return;
-      if (session === null) {
-        setAuth({ status: 'signed-out' });
-        return;
-      }
-      await loadProfile(session.user.id);
-    }
-
-    void init();
-    // A website sign-in may finish in Chrome Identity's temporary auth window
-    // while `/link` remains open. The first-party cookies are shared, but that
-    // server-set cookie does not emit a Supabase auth event in this tab. Re-read
-    // it when the tab regains focus so the account chip updates immediately.
-    const refreshAfterExternalAuth = (): void => {
-      void init();
-    };
-    window.addEventListener('focus', refreshAfterExternalAuth);
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session === null) setAuth({ status: 'signed-out' });
-      else void loadProfile(session.user.id);
-    });
-    return () => {
-      active = false;
-      window.removeEventListener('focus', refreshAfterExternalAuth);
-      subscription.unsubscribe();
-    };
-  }, []);
 
   // Close the mobile menu whenever the route changes.
   useEffect(() => {
@@ -112,9 +42,6 @@ export function HeaderNav(): React.JSX.Element {
     setMenuOpen(false);
   };
 
-  // The links + account live in `.nav`, which is an inline row on desktop and a
-  // drop-down panel on mobile (toggled by the burger). The theme toggle and the
-  // burger stay in the header at every width, so the mobile bar is uncluttered.
   return (
     <>
       <nav id="site-menu" className="nav" data-open={menuOpen} aria-label="Primary">
@@ -142,7 +69,7 @@ export function HeaderNav(): React.JSX.Element {
         >
           How it works
         </Link>
-        <AuthChip auth={auth} active={isActive('/account')} onNavigate={closeMenu} />
+        <AuthChip auth={viewer} active={isActive('/account')} onNavigate={closeMenu} />
       </nav>
       <div className="nav__controls">
         <ThemeToggle />
@@ -172,7 +99,7 @@ function AuthChip({
   active,
   onNavigate,
 }: {
-  auth: AuthState;
+  auth: Viewer;
   active: boolean;
   onNavigate: () => void;
 }): React.JSX.Element {

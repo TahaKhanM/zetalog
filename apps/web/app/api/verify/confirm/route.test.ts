@@ -16,8 +16,8 @@ function request(body: unknown): Request {
 
 function deps(over: Partial<VerifyConfirmDeps> = {}): VerifyConfirmDeps {
   return {
-    authenticate: vi.fn(async () => Promise.resolve('user-1')),
-    confirmVerification: vi.fn(async () =>
+    authenticate: vi.fn(() => Promise.resolve('user-1')),
+    confirmVerification: vi.fn(() =>
       Promise.resolve({
         status: 'ok' as const,
         university: { name: 'University of Oxford', slug: 'university-of-oxford' },
@@ -32,7 +32,7 @@ describe('POST /api/verify/confirm', () => {
   it('returns 401 when not signed in', async () => {
     const response = await handleVerifyConfirm(
       request({ code: CODE }),
-      deps({ authenticate: vi.fn(async () => Promise.resolve(null)) }),
+      deps({ authenticate: vi.fn(() => Promise.resolve(null)) }),
     );
     expect(response.status).toBe(401);
   });
@@ -45,14 +45,14 @@ describe('POST /api/verify/confirm', () => {
     const response = await handleVerifyConfirm(
       request({ code: CODE }),
       deps({
-        confirmVerification: vi.fn(async () => Promise.resolve({ status: 'no-pending' as const })),
+        confirmVerification: vi.fn(() => Promise.resolve({ status: 'no-pending' as const })),
       }),
     );
     expect(response.status).toBe(404);
   });
 
   it('grants the badge and stamps the profile on the correct code', async () => {
-    const confirmVerification = vi.fn(async () =>
+    const confirmVerification = vi.fn(() =>
       Promise.resolve({
         status: 'ok' as const,
         university: { name: 'University of Oxford', slug: 'university-of-oxford' },
@@ -75,7 +75,7 @@ describe('POST /api/verify/confirm', () => {
   });
 
   it('increments attempts and reports remaining on a wrong code', async () => {
-    const confirmVerification = vi.fn(async () =>
+    const confirmVerification = vi.fn(() =>
       Promise.resolve({ status: 'incorrect' as const, attemptsRemaining: 4 }),
     );
     const response = await handleVerifyConfirm(
@@ -98,7 +98,7 @@ describe('POST /api/verify/confirm', () => {
     const response = await handleVerifyConfirm(
       request({ code: CODE }),
       deps({
-        confirmVerification: vi.fn(async () => Promise.resolve({ status: 'expired' as const })),
+        confirmVerification: vi.fn(() => Promise.resolve({ status: 'expired' as const })),
       }),
     );
     expect(response.status).toBe(410);
@@ -108,7 +108,7 @@ describe('POST /api/verify/confirm', () => {
     const response = await handleVerifyConfirm(
       request({ code: CODE }),
       deps({
-        confirmVerification: vi.fn(async () => Promise.resolve({ status: 'locked' as const })),
+        confirmVerification: vi.fn(() => Promise.resolve({ status: 'locked' as const })),
       }),
     );
     expect(response.status).toBe(429);
@@ -118,9 +118,7 @@ describe('POST /api/verify/confirm', () => {
     const response = await handleVerifyConfirm(
       request({ code: CODE }),
       deps({
-        confirmVerification: vi.fn(async () =>
-          Promise.resolve({ status: 'alias-conflict' as const }),
-        ),
+        confirmVerification: vi.fn(() => Promise.resolve({ status: 'alias-conflict' as const })),
       }),
     );
     expect(response.status).toBe(409);

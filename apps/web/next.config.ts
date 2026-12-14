@@ -7,20 +7,14 @@ const connectSources =
     ? "'self' https://*.supabase.co http://localhost:* http://127.0.0.1:*"
     : "'self' https://*.supabase.co";
 
-/**
- * Keep browser traffic on the ZetaLog origin. Some managed/campus networks
- * allow the site but block the separate Supabase project hostname, which made
- * auth and profile reads look as though the whole site was broken. Server-side
- * clients still talk to Supabase directly.
- *
- * A missing value is valid during the repository's zero-env CI build.
- */
+// Some campus networks block the separate Supabase hostname.
 export function supabaseProxyDestination(value: string | undefined): string | null {
   if (value === undefined || value.trim() === '') return null;
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-    return `${url.toString().replace(/\/$/u, '')}/:path*`;
+    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+    return `${url.origin}/:path*`;
   } catch {
     return null;
   }
@@ -34,9 +28,7 @@ const nextConfig: NextConfig = {
         source: '/:path*',
         headers: [
           {
-            // The app currently needs inline Next/theme bootstrap code, so this
-            // cannot yet be a nonce-only policy. It still prevents unapproved
-            // third-party resources, framing, plugins, and base-tag injection.
+            // Next and the theme bootstrap both use inline scripts.
             key: 'Content-Security-Policy',
             value: `default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data:; font-src 'self'; connect-src ${connectSources}; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'`,
           },
@@ -69,8 +61,6 @@ const nextConfig: NextConfig = {
       },
     ]);
   },
-  // Pin the workspace root so Turbopack does not warn when several lockfiles
-  // are visible (e.g. inside a git worktree). Resolves to the monorepo root.
   turbopack: { root: join(import.meta.dirname, '..', '..') },
 };
 

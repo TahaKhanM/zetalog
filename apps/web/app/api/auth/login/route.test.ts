@@ -29,8 +29,8 @@ function match(partial: Partial<IdentifierMatch> = {}): IdentifierMatch {
 
 function deps(over: Partial<AuthLoginDeps> = {}): AuthLoginDeps {
   return {
-    resolveIdentifier: vi.fn(async () => Promise.resolve<IdentifierMatch | null>(null)),
-    signInWithPassword: vi.fn(async () => Promise.resolve({ ok: true as const })),
+    resolveIdentifier: vi.fn(() => Promise.resolve<IdentifierMatch | null>(null)),
+    signInWithPassword: vi.fn(() => Promise.resolve({ ok: true as const })),
     rateLimiter: createRateLimiter({ limit: LOGIN_LIMIT_PER_MINUTE, windowMs: 60_000 }),
     now: () => NOW,
     ...over,
@@ -48,11 +48,11 @@ describe('POST /api/auth/login', () => {
   });
 
   it('grants with the resolved primary email when the identifier is a verified alias', async () => {
-    const signInWithPassword = vi.fn(async () => Promise.resolve({ ok: true as const }));
+    const signInWithPassword = vi.fn(() => Promise.resolve({ ok: true as const }));
     const response = await handleAuthLogin(
       request({ identifier: 'alias@uni.ac.uk', password: SECRET }),
       deps({
-        resolveIdentifier: vi.fn(async () => Promise.resolve(match({ matchedBy: 'alias' }))),
+        resolveIdentifier: vi.fn(() => Promise.resolve(match({ matchedBy: 'alias' }))),
         signInWithPassword,
       }),
     );
@@ -62,7 +62,7 @@ describe('POST /api/auth/login', () => {
   });
 
   it('lowercases the identifier before resolving', async () => {
-    const resolveIdentifier = vi.fn(async () => Promise.resolve(null));
+    const resolveIdentifier = vi.fn(() => Promise.resolve(null));
     await handleAuthLogin(
       request({ identifier: 'MiXeD@UNI.AC.UK', password: SECRET }),
       deps({ resolveIdentifier }),
@@ -71,12 +71,7 @@ describe('POST /api/auth/login', () => {
   });
 
   it('still attempts the grant with the raw identifier when nothing resolves', async () => {
-    // Uniform work for unknown identifiers: same code path, same downstream
-    // call shape, so response and timing cannot distinguish "no such account"
-    // from "wrong password".
-    const signInWithPassword = vi.fn(async () =>
-      Promise.resolve({ ok: false as const, status: 400 }),
-    );
+    const signInWithPassword = vi.fn(() => Promise.resolve({ ok: false as const, status: 400 }));
     const response = await handleAuthLogin(
       request({ identifier: 'ghost@example.com', password: SECRET }),
       deps({ signInWithPassword }),
@@ -89,14 +84,14 @@ describe('POST /api/auth/login', () => {
     const wrongPassword = await handleAuthLogin(
       request({ identifier: 'primary@example.com', password: SECRET }),
       deps({
-        resolveIdentifier: vi.fn(async () => Promise.resolve(match())),
-        signInWithPassword: vi.fn(async () => Promise.resolve({ ok: false as const, status: 400 })),
+        resolveIdentifier: vi.fn(() => Promise.resolve(match())),
+        signInWithPassword: vi.fn(() => Promise.resolve({ ok: false as const, status: 400 })),
       }),
     );
     const unknownIdentifier = await handleAuthLogin(
       request({ identifier: 'ghost@example.com', password: SECRET }),
       deps({
-        signInWithPassword: vi.fn(async () => Promise.resolve({ ok: false as const, status: 400 })),
+        signInWithPassword: vi.fn(() => Promise.resolve({ ok: false as const, status: 400 })),
       }),
     );
     expect(wrongPassword.status).toBe(401);
@@ -108,15 +103,15 @@ describe('POST /api/auth/login', () => {
     const response = await handleAuthLogin(
       request({ identifier: 'primary@example.com', password: SECRET }),
       deps({
-        signInWithPassword: vi.fn(async () => Promise.resolve({ ok: false as const, status: 429 })),
+        signInWithPassword: vi.fn(() => Promise.resolve({ ok: false as const, status: 429 })),
       }),
     );
     expect(response.status).toBe(429);
   });
 
   it('rate-limits per IP before doing any work', async () => {
-    const resolveIdentifier = vi.fn(async () => Promise.resolve(null));
-    const signInWithPassword = vi.fn(async () => Promise.resolve({ ok: true as const }));
+    const resolveIdentifier = vi.fn(() => Promise.resolve(null));
+    const signInWithPassword = vi.fn(() => Promise.resolve({ ok: true as const }));
     const response = await handleAuthLogin(
       request({ identifier: 'a@b.com', password: SECRET }),
       deps({ resolveIdentifier, signInWithPassword, rateLimiter: { check: () => false } }),
@@ -128,7 +123,7 @@ describe('POST /api/auth/login', () => {
 
   it('rate-limits repeated attempts against one identifier across IPs', async () => {
     const shared = deps({
-      signInWithPassword: vi.fn(async () => Promise.resolve({ ok: false as const, status: 400 })),
+      signInWithPassword: vi.fn(() => Promise.resolve({ ok: false as const, status: 400 })),
     });
     for (let i = 0; i < LOGIN_LIMIT_PER_MINUTE; i += 1) {
       const attempt = await handleAuthLogin(
@@ -147,7 +142,7 @@ describe('POST /api/auth/login', () => {
   it('never echoes the password in any response body', async () => {
     for (const failing of [
       deps({
-        signInWithPassword: vi.fn(async () => Promise.resolve({ ok: false as const, status: 400 })),
+        signInWithPassword: vi.fn(() => Promise.resolve({ ok: false as const, status: 400 })),
       }),
       deps({ rateLimiter: { check: () => false } }),
       deps(),

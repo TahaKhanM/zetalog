@@ -14,11 +14,6 @@ export const metadata: Metadata = { title: 'Sign in' };
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
-/**
- * `/signin` — email-first auth: password sign-in (uni aliases welcome),
- * sign-up with a one-time emailed code, Google/GitHub OAuth, and password
- * recovery. Already-signed-in users skip straight on.
- */
 export default async function SignInPage({
   searchParams,
 }: {

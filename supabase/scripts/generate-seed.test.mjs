@@ -3,7 +3,6 @@ import { Buffer } from 'node:buffer';
 import test from 'node:test';
 
 import {
-  COUNTRY_ORDER,
   assertSlugStability,
   mergeSwot,
   normalizeName,
@@ -15,8 +14,14 @@ import {
   universitiesFromDataset,
 } from './generate-seed.mjs';
 
-test('assigns GB slugs before US so existing GB slugs stay stable', () => {
-  assert.deepEqual([...COUNTRY_ORDER], ['GB', 'US']);
+test('a literal numeric suffix cannot reuse a generated slug', () => {
+  const rows = ['York!', 'York?', 'York 2'].map((name, i) => ({
+    name,
+    domains: [`york${i}.ac.uk`],
+    alpha_two_code: 'GB',
+  }));
+  const slugs = universitiesFromDataset(rows).map((u) => u.slug);
+  assert.equal(new Set(slugs).size, 3);
 });
 
 test('slugify lowercases, strips diacritics, and collapses non-alphanumerics', () => {
@@ -157,6 +162,7 @@ test('swotEduDomains maps reversed paths to .edu domains with one name per line'
     ['harvard.edu', ['Harvard University']],
   ]);
   assert.equal([...tarFiles(tar)].length, 5);
+  assert.throws(() => [...tarFiles(tar.subarray(0, 514))], /Truncated/);
 });
 
 test('swotEduDomains drops URL/domain/email junk lines and empty files', () => {

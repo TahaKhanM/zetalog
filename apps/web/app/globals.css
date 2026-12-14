@@ -1,15 +1,6 @@
 @import 'tailwindcss';
 
-/*
- * ZetaLog design system.
- *
- * The FIVE brand hexes below are the only 6-digit hex literals allowed in this
- * file; they mirror packages/shared/src/tokens.ts and are enforced by
- * lib/tokens-sync.test.ts. Every other colour is a color-mix over these
- * variables (tints) or a white/black/transparent keyword, so no saturated
- * region is ever hard-coded. Brand colour does accent work only: neutrals
- * (white cards over a barely-cream page) carry the layout.
- */
+/* Keep these five colours in sync with packages/shared/src/tokens.ts. */
 
 @theme {
   --color-zl-maroon: #780000;
@@ -23,12 +14,7 @@
   --font-numeric: 'Azeret Mono', ui-monospace, monospace;
 }
 
-/* ── Semantic surfaces: "examination paper" ─────────────────────────
- * The page IS cream paper; maroon is structural ink (ruling, hairlines,
- * index numerals); navy is the working ink. Dark mode is the blackboard. */
-/* "modern neutral" light theme: the paper metaphor is dropped. Cool
- * neutral surfaces mixed from navy over white, white cards, navy ink and
- * maroon as the single accent. Dark mode keeps the navy and steel scheme. */
+/* Light theme */
 :root {
   --surface-page: color-mix(in srgb, var(--color-zl-navy) 6%, white);
   --surface-card: white;
@@ -41,8 +27,6 @@
   --surface-shadow: color-mix(in srgb, var(--color-zl-navy) 8%, transparent);
   --meta-text: color-mix(in srgb, var(--color-zl-navy) 52%, white);
   --ink-index: var(--color-zl-maroon);
-  /* Maroon carries the display headings in light, mirroring how cream carries
-   * them on the blackboard. */
   --ink-display: var(--color-zl-maroon);
   --ink-wordmark: var(--color-zl-maroon);
   --accent: var(--color-zl-maroon);
@@ -50,20 +34,13 @@
   --accent-soft: color-mix(in srgb, var(--color-zl-maroon) 7%, transparent);
   --accent-border: color-mix(in srgb, var(--color-zl-maroon) 22%, transparent);
   --accent-contrast: white;
-  /* The viewer's own row: a neutral grey wash, never a red tint. */
   --row-self: color-mix(in srgb, var(--color-zl-navy) 6%, transparent);
   --chart-stroke: var(--color-zl-steel);
   --chart-stroke-opacity: 0.85;
   color-scheme: light;
 }
 
-/* The blackboard: a true deep navy — no maroon anywhere; steel takes
- * over every accent role and cream stays the chalk.
- *
- * Theming: the OS preference applies unless the user chose a theme with
- * the header toggle (html[data-theme], persisted in localStorage). The token
- * block appears twice — once for the system path, once for the explicit
- * choice — because a media query cannot join a selector list. KEEP IN SYNC. */
+/* Keep both dark palettes in sync. A user choice overrides the system preference. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     --surface-page: color-mix(in srgb, var(--color-zl-navy) 72%, black);
@@ -114,7 +91,7 @@
   color-scheme: dark;
 }
 
-/* ── Base elements ──────────────────────────────────────────────────────── */
+/* Base elements */
 html {
   -webkit-text-size-adjust: 100%;
 }
@@ -131,8 +108,6 @@ body {
   text-rendering: optimizeLegibility;
   position: relative;
 }
-
-/* No texture overlays. Flat, calm surfaces. */
 
 h1,
 h2,
@@ -163,9 +138,8 @@ button {
   border-radius: 3px;
 }
 
-/* ── Typography utilities ───────────────────────────────────────────────── */
+/* Typography */
 
-/* Numerals are the visual hero: Azeret Mono, always tabular. */
 .num {
   font-family: var(--font-numeric);
   font-variant-numeric: tabular-nums;
@@ -173,8 +147,6 @@ button {
   letter-spacing: -0.01em;
 }
 
-/* Archivo display — wordmark, page titles, PB callouts ONLY (ink, text-only:
- * maroon on paper, cream on the blackboard for contrast). */
 .display {
   font-family: var(--font-display);
   font-stretch: 125%;
@@ -188,7 +160,7 @@ button {
   color: var(--meta-text);
 }
 
-/* ── Layout shell ───────────────────────────────────────────────────────── */
+/* Layout */
 .shell {
   width: 100%;
   max-width: 60rem;
@@ -223,7 +195,6 @@ button {
   line-height: 1;
 }
 
-/* Brand lockup: the actual mark beside the wordmark. */
 .brand-lockup {
   display: inline-flex;
   align-items: center;
@@ -236,12 +207,10 @@ button {
   flex-shrink: 0;
 }
 
-/* The mark sits on a small white tile so it never sinks into the paper (or
- * the blackboard) — white is the one neutral both schemes share with the art. */
 .brand-mark__img {
   display: block;
-  width: var(--brand-size);
-  height: var(--brand-size);
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
   object-fit: contain;
   border-radius: 9px;
@@ -257,8 +226,7 @@ button {
   gap: 0.5rem;
 }
 
-/* University monogram badge — colours arrive inline from uni-brand.ts,
- * the single sanctioned non-palette hex source; never set colours here. */
+/* University colours come from lib/uni-brand.ts. */
 .uni-badge {
   display: inline-flex;
   align-items: center;
@@ -283,7 +251,6 @@ button {
   font-size: 0.82rem;
 }
 
-/* University-board masthead mark: large enough to brand the page. */
 .uni-badge--masthead {
   width: 48px;
   height: 48px;
@@ -314,16 +281,13 @@ button {
   align-items: center;
 }
 
-/* The account chip + theme toggle. A sibling of .nav so the mobile header can
-   theme toggle and, on mobile, the menu button — sits in the header at every
-   width so the mobile bar stays uncluttered. */
+/* Navigation */
 .nav__controls {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
 }
 
-/* Menu button: hidden on desktop, shown on phones. Three bars morph to an X. */
 .nav__burger {
   display: none;
   align-items: center;
@@ -408,10 +372,7 @@ button {
   border-bottom-color: var(--accent-strong);
 }
 
-/* The one standing solid-accent element: the header's call to action must not whisper. The doubled class
- * outranks .btn--primary's outline treatment further down the sheet. */
-/* The one standing solid-accent fill: a branded pill in the display face,
- * with just enough depth to read as the page's call to action. */
+/* Use two classes to override the base button size and shape. */
 .btn.nav__signin {
   margin-left: 0.25rem;
   background: var(--accent);
@@ -440,8 +401,7 @@ button {
   transform: translateY(-1px);
 }
 
-/* Paper/blackboard switch: a sliding pill — stroke-drawn sun and
- * moon, an accent thumb that glides to the active side. */
+/* Theme switch */
 .theme-toggle {
   position: relative;
   display: inline-flex;
@@ -471,7 +431,6 @@ button {
   transition: color 0.2s ease;
 }
 
-/* The inactive side's icon quietens; the active side takes the heading ink. */
 .theme-toggle[data-state='light'] .theme-toggle__icon--sun,
 .theme-toggle[data-state='dark'] .theme-toggle__icon--moon {
   color: var(--surface-heading);
@@ -497,8 +456,7 @@ button {
   transform: translateY(-50%) translateX(1.68rem);
 }
 
-/* Pre-hydration the effective theme is unknown — hide the thumb rather than
- * guess a side and jump. */
+/* Hide the thumb until hydration resolves the current theme. */
 .theme-toggle[data-state='unknown'] .theme-toggle__thumb {
   opacity: 0;
 }
@@ -507,7 +465,7 @@ button {
   cursor: default;
 }
 
-/* ── Monogram identity tiles ── */
+/* Avatar */
 .avatar {
   display: inline-flex;
   align-items: center;
@@ -554,7 +512,7 @@ button {
   color: var(--surface-heading);
 }
 
-/* ── Cards & surfaces ───────────────────────────────────────────────────── */
+/* Cards */
 .card {
   background: var(--surface-card);
   border: 1px solid var(--surface-border);
@@ -566,7 +524,7 @@ button {
   padding: clamp(1.1rem, 3vw, 1.6rem);
 }
 
-/* ── Chips & badges (the largest a solid-ish brand region may be) ───────── */
+/* Badges */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -613,7 +571,7 @@ button {
   background: color-mix(in srgb, var(--color-zl-navy) 6%, transparent);
 }
 
-/* ── Buttons ────────────────────────────────────────────────────────────── */
+/* Buttons */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -630,7 +588,6 @@ button {
     color 0.15s ease;
 }
 
-/* Primary: solid accent fill, the one loud element per view. */
 .btn--primary {
   color: var(--accent-contrast);
   background: var(--accent);
@@ -654,7 +611,6 @@ button {
   border-color: color-mix(in srgb, var(--color-zl-steel) 50%, transparent);
 }
 
-/* Destructive: red TEXT/BORDER only, never a red fill. */
 .btn--danger {
   color: var(--color-zl-red);
   background: transparent;
@@ -677,7 +633,7 @@ button {
   cursor: not-allowed;
 }
 
-/* ── Auth chip: avatar + name, the account pill ───────── */
+/* Account link */
 .auth-chip {
   display: inline-flex;
   align-items: center;
@@ -716,12 +672,8 @@ button {
   white-space: nowrap;
 }
 
-/* (Sign-out moved to /account — the header chip is now just the name.) */
+/* Responsive header */
 
-/* ── Responsive header ─────────────────────────────────────────────────────
-   Placed after every base .nav/.auth-chip rule so these overrides win. */
-
-/* Tablet: scale the enlarged brand back so the inline nav still fits one row. */
 @media (max-width: 900px) {
   .wordmark {
     font-size: 1.5rem;
@@ -735,8 +687,6 @@ button {
   }
 }
 
-/* Phone: collapse the links + account into a drop-down behind the burger, so
-   the bar is just the brand plus the theme toggle and the menu button. */
 @media (max-width: 760px) {
   .site-header__row {
     position: relative;
@@ -788,10 +738,7 @@ button {
   }
 }
 
-/* ── State text ─────────────────────────────────────────────────────────── */
-.text-pb {
-  color: var(--color-zl-red);
-}
+/* State text */
 .text-maroon {
   color: var(--accent);
 }
@@ -799,7 +746,6 @@ button {
   color: var(--color-zl-red);
 }
 
-/* Warning/notice surface: accent 8% tint with accent text (no solid banner). */
 .notice {
   border-radius: 12px;
   padding: 0.9rem 1.1rem;
@@ -809,15 +755,13 @@ button {
   color: var(--accent);
 }
 
-/* ── Tables ─────────────────────────────────────────────────────────────── */
+/* Tables */
 .ltable {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.92rem;
 }
 
-/* Ledger ruling: horizontal maroon rules only, a strong rule under the
- * header row — the table reads as ruled exam paper, not an app grid. */
 .ltable th {
   text-align: left;
   font-size: 0.72rem;
@@ -891,7 +835,7 @@ button {
   border: 1px solid transparent;
 }
 
-.tab[aria-selected='true'] {
+.tab[aria-pressed='true'] {
   color: var(--ink-index);
   background: var(--surface-card);
   border-color: var(--surface-border);
@@ -913,7 +857,7 @@ button {
   background-repeat: no-repeat;
 }
 
-/* ── Masthead: eyebrow + maroon rule + editorial title row ─────────────── */
+/* Masthead */
 .masthead {
   margin-bottom: 1.5rem;
 }
@@ -926,9 +870,6 @@ button {
   margin-bottom: 1rem;
 }
 
-/* One shared entrance for every board view. Both the global and the
- * university page render the same component with this class, so the motion
- * is identical by construction. */
 @keyframes board-enter {
   from {
     opacity: 0;
@@ -950,8 +891,6 @@ button {
   }
 }
 
-/* Top-aligned so the university filter holds one position regardless of how
- * many lines the board title takes. */
 .masthead__row {
   display: flex;
   align-items: flex-start;
@@ -960,7 +899,6 @@ button {
   flex-wrap: wrap;
 }
 
-/* Duration tabs as a segmented control. */
 .index-tabs {
   display: inline-flex;
   gap: 0.25rem;
@@ -1000,7 +938,6 @@ button {
   box-shadow: 0 1px 2px var(--surface-shadow);
 }
 
-/* The leaderboard fills the available shell width. */
 .board-layout {
   min-width: 0;
 }
@@ -1014,15 +951,7 @@ button {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-zl-steel) 45%, transparent);
 }
 
-/* ── Leaderboard ────────────────────────────────────────────────────────── */
-.board-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 1.25rem;
-  flex-wrap: wrap;
-  margin-bottom: 1.25rem;
-}
+/* Leaderboard */
 
 .board-title {
   min-width: 0;
@@ -1051,8 +980,6 @@ button {
   }
 }
 
-/* One control bar on every board: duration tabs left, university filter right.
- * Fixed structure means switching boards never shifts the dropdown. */
 .board-controls {
   display: flex;
   align-items: center;
@@ -1102,8 +1029,6 @@ button {
   overflow-x: auto;
 }
 
-/* Numeral columns share one grid discipline: tabular digits, right-aligned,
- * one type size per column, generous fixed gutters — no floating numbers. */
 .ltable__rank {
   width: 2.75rem;
   text-align: right;
@@ -1119,8 +1044,7 @@ button {
   font-weight: 700;
 }
 
-/* th-qualified so these outrank `.ltable th`'s base left alignment — the
- * numeral headers must share their column's right edge with the figures. */
+/* Match the specificity of .ltable th to align the numeric headers. */
 th.ltable__score-h,
 th.ltable__games-h {
   text-align: right;
@@ -1131,8 +1055,6 @@ th.ltable__rank {
   text-align: right;
 }
 
-/* Badges live in their own narrow column so every mark lands on the same
- * vertical line regardless of name length. */
 th.ltable__badge-h,
 td.ltable__badge-c {
   width: 3rem;
@@ -1187,7 +1109,7 @@ td.ltable__badge-c {
   line-height: 1;
 }
 
-/* ── /me dashboard ──────────────────────────────────────────────────────── */
+/* Progress dashboard */
 .me__head {
   margin-bottom: 1.25rem;
 }
@@ -1204,10 +1126,6 @@ td.ltable__badge-c {
   margin-bottom: 0.85rem;
 }
 
-.me__signout {
-  margin-top: 1rem;
-}
-
 .name-form {
   display: flex;
   align-items: flex-end;
@@ -1221,7 +1139,7 @@ td.ltable__badge-c {
   font-size: 0.85rem;
 }
 
-/* PB tiles as ruled broadsheet figures: maroon index, huge numeral. */
+/* Personal bests */
 .pb-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
@@ -1277,7 +1195,6 @@ td.ltable__badge-c {
   color: var(--surface-heading);
 }
 
-/* ── /me identity chip (links the workbook to /account) ────────────────── */
 .identity-chip {
   display: inline-flex;
   align-items: center;
@@ -1304,7 +1221,7 @@ td.ltable__badge-c {
   font-size: 0.85rem;
 }
 
-/* ── /me analysis: operation breakdown bars ────────────────────────────── */
+/* Operation breakdown */
 .opbars {
   list-style: none;
   margin: 0;
@@ -1362,7 +1279,6 @@ td.ltable__badge-c {
   opacity: var(--chart-stroke-opacity);
 }
 
-/* The slowest operation is inked in the accent — the examiner's underline. */
 .opbars__fill--slowest {
   background: var(--accent);
   opacity: 0.85;
@@ -1379,7 +1295,7 @@ td.ltable__badge-c {
   font-size: 0.8rem;
 }
 
-/* ── /me analysis: times-table ledger ──────────────────────────────────── */
+/* Times tables */
 .facts th,
 .facts td {
   text-align: center;
@@ -1413,7 +1329,7 @@ td.ltable__badge-c {
   font-weight: 700;
 }
 
-/* ── /me analysis: weak-spot callouts ──────────────────────────────────── */
+/* Weak spots */
 .weakspot-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
@@ -1456,7 +1372,6 @@ td.ltable__badge-c {
   font-weight: 700;
 }
 
-/* ── Leaderboard games column (quiet; dropped on narrow viewports) ─────── */
 .ltable__games {
   text-align: right;
   font-size: 0.92rem;
@@ -1470,7 +1385,7 @@ td.ltable__badge-c {
   }
 }
 
-/* ── Auth step labels + /account connections ────────────────────────────── */
+/* Account settings */
 .auth-step {
   font-size: 0.78rem;
   letter-spacing: 0.12em;
@@ -1533,7 +1448,6 @@ td.ltable__badge-c {
   flex-wrap: wrap;
 }
 
-/* Sign out reads as the page's one deliberate destructive action. */
 .btn--signout {
   color: var(--color-zl-red);
   background: transparent;
@@ -1547,7 +1461,7 @@ td.ltable__badge-c {
   border-color: var(--color-zl-red);
 }
 
-/* ── /how-it-works ─────────────────────────────────────────────── */
+/* Setup guide */
 .hiw {
   display: flex;
   flex-direction: column;
@@ -1851,6 +1765,7 @@ td.ltable__badge-c {
   border-radius: 10px;
 }
 
+.hiw-sync,
 .hiw-result {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(11rem, 14rem);
@@ -1858,6 +1773,7 @@ td.ltable__badge-c {
   align-items: start;
 }
 
+.hiw-sync .hiw-screen,
 .hiw-result .hiw-screen {
   margin-top: 0;
 }
@@ -1902,10 +1818,6 @@ td.ltable__badge-c {
 }
 
 .hiw-sync {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(11rem, 14rem);
-  gap: clamp(1.5rem, 5vw, 3rem);
-  align-items: start;
   padding: clamp(1.25rem, 4vw, 2rem);
 }
 
@@ -1936,10 +1848,6 @@ td.ltable__badge-c {
   flex-wrap: wrap;
   gap: 0.65rem;
   margin-top: 1.25rem;
-}
-
-.hiw-sync .hiw-screen {
-  margin-top: 0;
 }
 
 .hiw-university {
@@ -2106,7 +2014,7 @@ td.ltable__badge-c {
   margin-top: 0.25rem;
 }
 
-/* ── Charts (single steel series, stroke only) ─────────────────── */
+/* Charts */
 .chart-toolbar {
   display: flex;
   align-items: flex-end;
@@ -2210,7 +2118,7 @@ td.ltable__badge-c {
   color: var(--surface-heading);
 }
 
-/* ── Auth & verify pages ────────────────────────────────────────────────── */
+/* Sign-in and verification */
 .auth-page {
   display: flex;
   justify-content: center;
@@ -2291,10 +2199,6 @@ td.ltable__badge-c {
   margin-top: 0.8rem;
 }
 
-.auth-form__google {
-  width: 100%;
-}
-
 .auth-sent__title {
   font-size: 1.4rem;
   font-weight: 700;
@@ -2310,7 +2214,7 @@ td.ltable__badge-c {
   padding-block: 0.75rem;
 }
 
-/* ── Admin review queue ─────────────────────────────────────────────────── */
+/* Admin review queue */
 .admin-list {
   display: flex;
   flex-direction: column;
@@ -2378,9 +2282,8 @@ td.ltable__badge-c {
   flex-wrap: wrap;
 }
 
-/* ── Auth additions (additive only — do not reflow rules above) ─────────── */
+/* Sign-in methods */
 
-/* OAuth brand buttons above the email flow. */
 .auth-oauth {
   display: flex;
   flex-direction: column;
@@ -2396,8 +2299,7 @@ td.ltable__badge-c {
   flex: none;
 }
 
-/* Password strength meter: quiet track, no red — maroon marks a failing
- * candidate, steel the passing tiers; the label carries the meaning. */
+/* Password strength */
 .strength {
   display: flex;
   align-items: center;
@@ -2454,7 +2356,6 @@ td.ltable__badge-c {
   color: var(--meta-text);
 }
 
-/* Quiet inline action links (forgot password / set a password instead). */
 .auth-form__forgot {
   align-self: flex-start;
   background: none;

@@ -2,23 +2,9 @@
 
 import { useEffect, useState } from 'react';
 
-/**
- * Paper/blackboard switch: a sliding pill with
- * stroke-drawn sun and moon marks — no emoji, so the icons render identically
- * on every platform and take the ink colours of the theme they sit in. The OS
- * preference is the default; a click pins `html[data-theme]` and persists it,
- * and the layout's inline bootstrap re-applies it before first paint.
- */
-
 const STORAGE_KEY = 'zl-theme';
 
 type Theme = 'light' | 'dark';
-
-function effectiveTheme(): Theme {
-  const stored = window.localStorage.getItem(STORAGE_KEY);
-  if (stored === 'light' || stored === 'dark') return stored;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
 
 function SunIcon(): React.JSX.Element {
   return (
@@ -51,7 +37,19 @@ export function ThemeToggle(): React.JSX.Element {
   const [theme, setTheme] = useState<Theme | null>(null);
 
   useEffect(() => {
-    setTheme(effectiveTheme());
+    // The layout applies the saved preference when storage is available.
+    const system = window.matchMedia('(prefers-color-scheme: dark)');
+    function syncTheme(): void {
+      const pinned = document.documentElement.dataset.theme;
+      setTheme(
+        pinned === 'light' || pinned === 'dark' ? pinned : system.matches ? 'dark' : 'light',
+      );
+    }
+    syncTheme();
+    system.addEventListener('change', syncTheme);
+    return () => {
+      system.removeEventListener('change', syncTheme);
+    };
   }, []);
 
   function toggle(): void {

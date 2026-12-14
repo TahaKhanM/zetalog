@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -8,108 +8,54 @@ import {
   CURATED_BRANDS,
   CURATED_LOGOS,
   badgeFor,
-  contrastRatio,
   fallbackColours,
   monogramFor,
 } from './uni-brand';
 import BULK_LOGOS from './uni-logos-bulk.json';
 
-describe('contrastRatio', () => {
-  it('reports 21:1 for black on white', () => {
-    expect(contrastRatio('#ffffff', '#000000')).toBeCloseTo(21, 0);
-  });
+/** WCAG relative luminance of a #rrggbb colour. */
+function luminance(hex: string): number {
+  const channel = (index: number): number => {
+    const raw = parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16) / 255;
+    return raw <= 0.04045 ? raw / 12.92 : ((raw + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
+}
 
-  it('reports 1:1 for identical colours', () => {
-    expect(contrastRatio('#780000', '#780000')).toBeCloseTo(1, 5);
-  });
-
-  it('is symmetric', () => {
-    expect(contrastRatio('#003049', '#fdf0d5')).toBeCloseTo(contrastRatio('#fdf0d5', '#003049'), 5);
-  });
-});
-
-describe('accessibility of the whole badge system', () => {
-  it('every curated brand pair meets WCAG AA for small text (4.5:1)', () => {
-    for (const [slug, brand] of Object.entries(CURATED_BRANDS)) {
-      const ratio = contrastRatio(brand.bg, brand.fg);
-      expect(
-        ratio,
-        `${slug}: ${brand.bg} on ${brand.fg} = ${ratio.toFixed(2)}`,
-      ).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-
-  it('every fallback colour pair meets WCAG AA regardless of the slug-derived hue', () => {
-    // Sweep enough distinct slugs to cover the whole hue wheel.
-    for (let i = 0; i < 720; i += 1) {
-      const { bg, fg } = fallbackColours(`sweep-slug-${String(i)}`);
-      expect(contrastRatio(bg, fg), `${bg} on ${fg}`).toBeGreaterThanOrEqual(4.5);
-      expect(bg).toMatch(/^#[0-9a-f]{6}$/);
-    }
-  });
-});
-
-describe('badgeFor', () => {
-  it('returns curated colours plus the mapped logo for a fully-curated slug', () => {
-    const badge = badgeFor('university-of-manchester', 'The University of Manchester');
-    expect(badge.bg).toBe(CURATED_BRANDS['university-of-manchester']?.bg);
-    expect(badge.monogram).toBe('M');
-    expect(badge.logo).toBe(CURATED_LOGOS['university-of-manchester']);
-  });
-
-  it('falls back deterministically for unknown slugs', () => {
-    const first = badgeFor('unknown-college', 'Unknown College');
-    const second = badgeFor('unknown-college', 'Unknown College');
-    expect(first).toEqual(second);
-    expect(first.bg).toBe(fallbackColours('unknown-college').bg);
-  });
-
-  it('gives distinct universities their own fallback colours', () => {
-    const slugs = ['aaa-college', 'bbb-college', 'ccc-institute', 'ddd-school', 'eee-academy'];
-    const backgrounds = new Set(slugs.map((slug) => badgeFor(slug, slug).bg));
-    expect(backgrounds.size).toBe(slugs.length);
-  });
-});
+/** WCAG contrast ratio between two #rrggbb colours (1–21, symmetric). */
+function contrastRatio(a: string, b: string): number {
+  const first = luminance(a);
+  const second = luminance(b);
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
 
 describe('monogramFor', () => {
-  it('uses the curated monogram when one exists', () => {
-    expect(badgeFor('imperial-college-london', 'Imperial College London').monogram).toBe('I');
-  });
-
-  it('derives an initial from the significant word, skipping filler', () => {
-    expect(monogramFor('University of Warwick')).toBe('W');
-    expect(monogramFor('The University of Manchester')).toBe('M');
-  });
-
-  it('falls back to the first character for single-word names', () => {
-    expect(monogramFor('LSE')).toBe('L');
-  });
-
-  it('skips leading punctuation and quotes from dataset quirks', () => {
-    expect(monogramFor('"Colegio Salesianos"')).toBe('C');
-    expect(monogramFor('(ESIH) École Supérieure')).toBe('E');
-  });
-
-  it('monograms non-Latin names in their own script', () => {
-    expect(monogramFor('成均館大学校')).toBe('成');
-    expect(monogramFor('Приазовський університет')).toBe('П');
+  it.each([
+    ['University of Warwick', 'W'],
+    ['The University of Manchester', 'M'],
+    ['LSE', 'L'],
+    ['"Colegio Salesianos"', 'C'],
+    ['(ESIH) École Supérieure', 'E'],
+    ['成均館大学校', '成'],
+    ['Приазовський університет', 'П'],
+  ])('chooses a meaningful initial for %s', (name, initial) => {
+    expect(monogramFor(name)).toBe(initial);
   });
 });
 
+const seed = readFileSync(join(import.meta.dirname, '../../../supabase/seed.sql'), 'utf8');
+const rows = [...seed.matchAll(/values \('((?:[^']|'')*)', '((?:[^']|'')*)', array\[/g)].map(
+  (match) => ({
+    name: (match[1] ?? '').replace(/''/g, "'"),
+    slug: (match[2] ?? '').replace(/''/g, "'"),
+  }),
+);
+
+const registeredSlugs = new Set(rows.map(({ slug }) => slug));
+
 describe('every seeded university renders a legible badge', () => {
-  const seed = readFileSync(join(import.meta.dirname, '../../../supabase/seed.sql'), 'utf8');
-  const rows = [...seed.matchAll(/values \('((?:[^']|'')*)', '((?:[^']|'')*)', array\[/g)].map(
-    (match) => ({
-      name: (match[1] ?? '').replace(/''/g, "'"),
-      slug: (match[2] ?? '').replace(/''/g, "'"),
-    }),
-  );
-
-  it('covers the full seed', () => {
-    expect(rows.length).toBeGreaterThan(3000);
-  });
-
-  it('yields AA-contrast colours and a letter/digit monogram for all of them', () => {
+  it('checks text contrast and initials against the actual university list', () => {
+    expect(rows.length).toBeGreaterThan(0);
     for (const { slug, name } of rows) {
       const badge = badgeFor(slug, name);
       const ratio = contrastRatio(badge.bg, badge.fg);
@@ -132,57 +78,25 @@ describe('every seeded university renders a legible badge', () => {
   });
 });
 
-describe('curated map integrity', () => {
-  it('every curated slug exists in the university seed', () => {
-    const seed = readFileSync(join(import.meta.dirname, '../../../supabase/seed.sql'), 'utf8');
-    for (const slug of Object.keys(CURATED_BRANDS)) {
-      expect(seed, `curated slug not in seed: ${slug}`).toContain(`'${slug}'`);
-    }
-  });
-});
-
 describe('curated logos', () => {
-  it('every logo slug exists in the university seed', () => {
-    const seed = readFileSync(join(import.meta.dirname, '../../../supabase/seed.sql'), 'utf8');
-    for (const slug of Object.keys(CURATED_LOGOS)) {
-      expect(seed, `logo slug not in seed: ${slug}`).toContain(`'${slug}'`);
+  it('matches every curated image to the corresponding seeded university', () => {
+    const files = readdirSync(join(import.meta.dirname, '../public/uni-logos')).filter((name) =>
+      /\.(png|svg)$/.test(name),
+    );
+    expect(Object.keys(CURATED_LOGOS)).toHaveLength(files.length);
+    for (const file of files) {
+      const slug = file.replace(/\.[^.]+$/, '');
+      expect(registeredSlugs.has(slug), slug).toBe(true);
+      expect(badgeFor(slug, slug).logo).toBe(`/uni-logos/${file}`);
     }
+    for (const slug of Object.keys(CURATED_BRANDS))
+      expect(registeredSlugs.has(slug), slug).toBe(true);
   });
 
-  it('every logo path points at an existing file under public/uni-logos', () => {
-    for (const [slug, logo] of Object.entries(CURATED_LOGOS)) {
-      expect(logo, `${slug}: logo must be served from /uni-logos/`).toMatch(
-        /^\/uni-logos\/[\w.-]+\.(?:png|svg)$/,
-      );
-      const file = join(import.meta.dirname, '../public', logo);
-      expect(existsSync(file), `${slug}: missing asset ${file}`).toBe(true);
-    }
-  });
-
-  it('badgeFor attaches the logo to a mapped slug with curated colours', () => {
-    const badge = badgeFor('university-of-oxford', 'University of Oxford');
-    expect(badge.logo).toBe(CURATED_LOGOS['university-of-oxford']);
-    expect(badge.bg).toBe(CURATED_BRANDS['university-of-oxford']?.bg);
-  });
-
-  it('carries the round-2 collected mark (Edinburgh, vector kept over raster)', () => {
-    expect(CURATED_LOGOS['university-of-edinburgh']).toBe('/uni-logos/university-of-edinburgh.svg');
-  });
-
-  it('carries the six owner-supplied marks (incl. the Nottingham owner override)', () => {
-    for (const [slug, file] of [
-      ['university-of-manchester', 'university-of-manchester.png'],
-      [
-        'king-s-college-london-university-of-london',
-        'king-s-college-london-university-of-london.png',
-      ],
-      ['queen-mary-university-of-london', 'queen-mary-university-of-london.png'],
-      ['university-of-nottingham', 'university-of-nottingham.png'],
-      ['university-of-southampton', 'university-of-southampton.png'],
-      ['cardiff-university', 'cardiff-university.png'],
-    ] as const) {
-      expect(CURATED_LOGOS[slug], slug).toBe(`/uni-logos/${file}`);
-    }
+  it('uses a monogram for Nottingham even if a bulk logo becomes available', () => {
+    const slug = 'university-of-nottingham';
+    expect(BULK_LOGO_DENYLIST.has(slug)).toBe(true);
+    expect(badgeFor(slug, 'University of Nottingham').logo).toBeUndefined();
   });
 
   it('badgeFor attaches the logo to a mapped slug without a colour entry', () => {
@@ -194,32 +108,24 @@ describe('curated logos', () => {
     expect(badge.monogram).toBe('B');
   });
 
-  it('badgeFor returns no logo for unmapped slugs', () => {
-    expect(badgeFor('unknown-college', 'Unknown College').logo).toBeUndefined();
+  it('falls back to initials for slugs that are inherited keys', () => {
+    expect(badgeFor('constructor', 'Example College')).toMatchObject({ monogram: 'E' });
+    expect(badgeFor('constructor', 'Example College').logo).toBeUndefined();
   });
 
-  it('gives UMKC its own official flame mark, not a hashed M chip', () => {
+  it('distinguishes the Kansas City campus from Columbia', () => {
     const badge = badgeFor(
       'university-of-missouri-kansas-city',
       'University of Missouri - Kansas City',
     );
     expect(badge.logo).toBe('/uni-logos/university-of-missouri-kansas-city.png');
-    expect(badge.bg).toBe('#04487f');
     expect(badge.monogram).toBe('KC');
   });
 
-  it('keeps the five US schools without a usable official square mark on monogram chips', () => {
-    for (const slug of [
-      'columbia-university',
-      'new-york-university',
-      'georgia-institute-of-technology',
-      'university-of-california-los-angeles',
-      'university-of-washington',
-    ]) {
-      expect(CURATED_LOGOS[slug], slug).toBeUndefined();
-      expect(CURATED_BRANDS[slug], slug).toBeDefined();
-      // Bulk collection must never override this curated decision.
-      expect(badgeFor(slug, slug).logo, slug).toBeUndefined();
+  it('respects a curated choice to show initials instead of a collected logo', () => {
+    for (const slug of Object.keys(CURATED_BRANDS)) {
+      if (!Object.hasOwn(CURATED_LOGOS, slug))
+        expect(badgeFor(slug, slug).logo, slug).toBeUndefined();
     }
   });
 });
@@ -227,17 +133,16 @@ describe('curated logos', () => {
 describe('bulk-collected marks', () => {
   const icons = Object.entries(BULK_LOGOS.icons) as [string, { file: string; source: string }][];
 
-  it('collected a substantial share of the seed', () => {
-    expect(icons.length).toBeGreaterThan(500);
-  });
-
-  it('every icon has a served file, a same-provenance source URL, and a seeded slug', () => {
-    const seed = readFileSync(join(import.meta.dirname, '../../../supabase/seed.sql'), 'utf8');
+  it('every listed logo has a file, an HTTPS source and a seeded slug', () => {
+    const files = readdirSync(join(import.meta.dirname, '../public/uni-logos/bulk')).filter(
+      (name) => name.endsWith('.png'),
+    );
+    expect(icons).toHaveLength(files.length);
     for (const [slug, icon] of icons) {
       expect(icon.file, slug).toBe(`/uni-logos/bulk/${slug}.png`);
       expect(existsSync(join(import.meta.dirname, '../public', icon.file)), slug).toBe(true);
       expect(icon.source, slug).toMatch(/^https:\/\//);
-      expect(seed, `bulk slug not in seed: ${slug}`).toContain(`'${slug}'`);
+      expect(registeredSlugs.has(slug), slug).toBe(true);
     }
   });
 

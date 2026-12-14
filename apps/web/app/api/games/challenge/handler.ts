@@ -1,13 +1,9 @@
-import { apiError, apiJson, readBearerToken } from '@/lib/http';
+import { extensionCors, apiError, apiJson, readBearerToken } from '@/lib/http';
 
 export const GAME_CHALLENGE_LIMIT_PER_HOUR = 120;
 export const GAME_CHALLENGE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 
-export const CHALLENGE_CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-};
+export const CHALLENGE_CORS_HEADERS = extensionCors('POST', 'bearer');
 
 export interface GameChallengeDeps {
   authenticate: (token: string) => Promise<string | null>;
@@ -15,12 +11,6 @@ export interface GameChallengeDeps {
   createChallenge: (userId: string) => Promise<unknown>;
 }
 
-/**
- * Issue optional start evidence without permitting an authenticated client to
- * grow the challenge table without bound. Hitting the generous limit never
- * blocks recording: the extension falls back to its normal offline-eligible
- * upload path.
- */
 export async function handleGameChallengePost(
   request: Request,
   deps: GameChallengeDeps,
@@ -37,7 +27,7 @@ export async function handleGameChallengePost(
     return apiError(
       429,
       'rate-limited',
-      'Challenge limit reached; this game can still sync normally.',
+      'This game can still sync without a challenge.',
       CHALLENGE_CORS_HEADERS,
     );
   }

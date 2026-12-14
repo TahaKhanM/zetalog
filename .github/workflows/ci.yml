@@ -35,8 +35,7 @@ jobs:
       - run: pnpm build
 
   extension-e2e:
-    # Real Chromium against the offline Zetamac replica: deterministic and
-    # incapable of writing to the live website.
+    # These tests load the offline Zetamac replica.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -59,9 +58,6 @@ jobs:
           e2e/extension.spec.ts e2e/link.spec.ts --repeat-each=3
 
   fullstack:
-    # Fresh local Supabase applies every migration, runs pgTAP, and then serves
-    # the real web/API routes used by the browser and extension suites. Setting
-    # ZL_FULLSTACK=1 makes a skipped full-stack test a CI failure condition.
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -100,9 +96,7 @@ jobs:
         run: supabase stop --no-backup
 
   release-artifact:
-    # Build once, inspect once, load that exact ZIP in Chromium, then retain the
-    # same bytes and checksum. Store submission must download this artifact;
-    # nobody may rebuild it manually after approval.
+    # Test the same archive that we retain for release.
     needs: [verify, extension-e2e, fullstack]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -121,14 +115,20 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
-      - name: Build immutable version 1.0.1 ZIP
-        run: pnpm --filter @zetalog/extension zip
+      - name: Build the extension archive
+        id: release
+        run: |
+          pnpm --filter @zetalog/extension zip
+          version=$(node -p "require('./apps/extension/package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "archive=zetalogextension-$version-chrome.zip" >> "$GITHUB_OUTPUT"
       - name: Inspect release ZIP
-        run: node scripts/inspect-extension-zip.mjs apps/extension/.output/zetalogextension-1.0.1-chrome.zip
+        run: node scripts/inspect-extension-zip.mjs apps/extension/.output/${{ steps.release.outputs.archive }}
       - name: Extract exact release ZIP
         run: |
           mkdir -p "$RUNNER_TEMP/zetalog-release"
-          unzip -q apps/extension/.output/zetalogextension-1.0.1-chrome.zip -d "$RUNNER_TEMP/zetalog-release"
+          unzip -q apps/extension/.output/${{ steps.release.outputs.archive }} -d "$RUNNER_TEMP/zetalog-release"
       - name: Browser-test exact release ZIP
         env:
           ZL_EXTENSION_OUTPUT: ${{ runner.temp }}/zetalog-release
@@ -138,13 +138,13 @@ jobs:
       - name: Record release checksum
         run: |
           cd apps/extension/.output
-          sha256sum zetalogextension-1.0.1-chrome.zip > zetalogextension-1.0.1-chrome.zip.sha256
+          sha256sum ${{ steps.release.outputs.archive }} > ${{ steps.release.outputs.archive }}.sha256
       - name: Retain exact tested release artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: zetalog-extension-1.0.1-${{ github.sha }}
+          name: zetalog-extension-${{ steps.release.outputs.version }}-${{ github.sha }}
           path: |
-            apps/extension/.output/zetalogextension-1.0.1-chrome.zip
-            apps/extension/.output/zetalogextension-1.0.1-chrome.zip.sha256
+            apps/extension/.output/${{ steps.release.outputs.archive }}
+            apps/extension/.output/${{ steps.release.outputs.archive }}.sha256
           if-no-files-found: error
           retention-days: 30

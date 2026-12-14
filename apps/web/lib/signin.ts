@@ -1,18 +1,7 @@
-/**
- * Pure logic for the auth forms: emailed-code handling (sign-up confirmation
- * and password recovery) and the GoTrue error → user-copy mapper.
- *
- * Code emails carry only a code — no links — so university mail filters have
- * nothing to flag (a sender/link domain mismatch is what quarantined the old
- * magic-link emails as phishing). The thin `SignInForm` shell wires these
- * helpers to the browser Supabase client.
- */
+import { MIN_PASSWORD_LENGTH } from './password';
 
-/**
- * GoTrue's email OTP length is dashboard-configurable (6-10 digits; newer
- * Supabase projects default to 8). The form accepts the whole range so a
- * dashboard change can never lock users out.
- */
+const WEAK_PASSWORD = `That password is too weak. Use at least ${String(MIN_PASSWORD_LENGTH)} characters.`;
+
 export const MIN_CODE_LENGTH = 6;
 export const MAX_CODE_LENGTH = 10;
 
@@ -35,11 +24,7 @@ export interface AuthErrorLike {
 /** The auth step a GoTrue failure came from (each maps to distinct copy). */
 export type AuthErrorKind = 'send' | 'verify' | 'signup' | 'recovery-send' | 'update-password';
 
-/**
- * Map a GoTrue failure to safe, actionable copy. Raw server text is never
- * shown to users (it can leak internals and is useless to them) — and error
- * objects are matched, never logged, so a failure can never leak a password.
- */
+// Map failures to fixed messages so internal errors stay out of the UI.
 export function signInErrorMessage(kind: AuthErrorKind, error: AuthErrorLike | null): string {
   if (error?.status === 429) {
     return 'Too many attempts — wait a minute, then try again.';
@@ -55,7 +40,7 @@ export function signInErrorMessage(kind: AuthErrorKind, error: AuthErrorLike | n
         return 'An account with this email already exists — sign in instead.';
       }
       if (/password|weak/i.test(message)) {
-        return 'That password is too weak. Use at least 10 characters.';
+        return WEAK_PASSWORD;
       }
       return 'Could not create the account. Please try again.';
     case 'update-password':
@@ -63,7 +48,7 @@ export function signInErrorMessage(kind: AuthErrorKind, error: AuthErrorLike | n
         return 'Choose a password different from your old one.';
       }
       if (/password|weak/i.test(message)) {
-        return 'That password is too weak. Use at least 10 characters.';
+        return WEAK_PASSWORD;
       }
       return 'Could not set the password. Please try again.';
     case 'verify':

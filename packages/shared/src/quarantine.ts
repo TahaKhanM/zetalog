@@ -33,12 +33,8 @@ export function median(values: readonly number[]): number {
   return (upper + lower) / 2;
 }
 
-/**
- * Decide whether a finished game is auto-quarantined. Both the
- * extension (pre-flag) and the server (authoritative mirror) call this with
- * identical inputs. Quarantine is always restorable — callers must never
- * delete on the strength of this verdict.
- */
+// Local history uses this to separate restarts and unusually low scores.
+// Server-side ranking has its own checks in validation/verdict.ts.
 export function evaluateQuarantine(input: QuarantineInput): QuarantineReason | null {
   if (input.playedMs < RESTART_PLAYED_FRACTION * input.durationSeconds * 1000) {
     return 'restart';

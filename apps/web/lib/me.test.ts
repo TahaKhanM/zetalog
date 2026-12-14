@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { GameRow, StoredValidation } from './db/rows';
-import { mostPlayedFingerprint, personalBests, projectGame, reasonsFor } from './me';
+import { personalBests, projectGame, reasonsFor } from './me';
 
 const cleanValidation: StoredValidation = {
   outcome: 'accepted',
@@ -133,22 +133,5 @@ describe('personalBests', () => {
       projectGame(row({ rankable_duration: null, server_score: 80, status: 'accepted' })),
     ];
     expect(personalBests(games)).toEqual([]);
-  });
-});
-
-describe('mostPlayedFingerprint', () => {
-  it('returns the fingerprint with the most accepted games', () => {
-    const a = 'add:2-100x2-100|sub:on|mul:2-12x2-100|div:on|t:120';
-    const b = 'add:2-100x2-100|sub:on|mul:2-12x2-100|div:on|t:60';
-    const games = [
-      projectGame(row({ settings_fingerprint: a })),
-      projectGame(row({ settings_fingerprint: b })),
-      projectGame(row({ settings_fingerprint: b })),
-    ];
-    expect(mostPlayedFingerprint(games)).toBe(b);
-  });
-
-  it('returns null when there are no accepted games', () => {
-    expect(mostPlayedFingerprint([projectGame(row({ status: 'rejected' }))])).toBeNull();
   });
 });

@@ -2,23 +2,15 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import { CodeDeliveryHelp } from '@/app/_components/CodeDeliveryHelp';
+import { safeNext } from '@/app/signin/safe-next';
 import { lookupResponseSchema } from '@/lib/auth-modes';
-import { MIN_PASSWORD_LENGTH, checkPassword, passwordStrength } from '@/lib/password';
 import { isCompleteCode, normaliseCode, signInErrorMessage } from '@/lib/signin';
 import { createClient } from '@/lib/supabase/browser';
-import { safeNext } from '@/app/signin/safe-next';
 
-/**
- * Email-first auth: one form serves sign-in, sign-up, recovery, and the
- * OTP-era set-password migration. The email step asks `/api/auth/lookup`
- * which flow to reveal; passwords sign in through `/api/auth/login` (which
- * also accepts a verified uni alias and sets the @supabase/ssr cookies
- * server-side); sign-up and recovery keep the code-only emails — a code is
- * asked for ONLY at account creation and password reset, never for sign-in.
- * OAuth (Google, GitHub) sits above the email flow and round-trips through
- * `/auth/callback`.
- */
+import { CodeDeliveryHelp } from './CodeDeliveryHelp';
+import { NewPasswordForm } from './NewPasswordForm';
+import { postForm, readFormError } from './postForm';
+import { useAuthAction } from './useAuthAction';
 
 type RecoveryIntent = 'reset' | 'setup';
 
@@ -31,19 +23,9 @@ type Step =
   | { name: 'recovery-code'; email: string; intent: RecoveryIntent }
   | { name: 'new-password'; email: string; intent: RecoveryIntent };
 
-/** The typed error body every ZetaLog API route answers with. */
-async function apiErrorMessage(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: { message?: string } };
-    return body.error?.message ?? 'Something went wrong. Please try again.';
-  } catch {
-    return 'Something went wrong. Please try again.';
-  }
-}
+const PROVIDER_LABELS = { google: 'Google', github: 'GitHub' };
+type Provider = keyof typeof PROVIDER_LABELS;
 
-const PROVIDER_LABELS: Record<string, string> = { google: 'Google', github: 'GitHub' };
-
-/** Google's multicolour G mark (official button asset, inlined — no requests). */
 function GoogleMark(): React.JSX.Element {
   return (
     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
@@ -67,7 +49,6 @@ function GoogleMark(): React.JSX.Element {
   );
 }
 
-/** GitHub's mark in currentColor, so it sits on both paper and blackboard. */
 function GitHubMark(): React.JSX.Element {
   return (
     <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -79,20 +60,6 @@ function GitHubMark(): React.JSX.Element {
   );
 }
 
-/** Live policy/strength hint for the password fields (never logs anything). */
-function StrengthMeter({ password }: { password: string }): React.JSX.Element | null {
-  if (password === '') return null;
-  const { score, label } = passwordStrength(password);
-  return (
-    <div className="strength" data-score={score} role="status" aria-live="polite">
-      <span className="strength__track" aria-hidden="true">
-        <span className="strength__fill" />
-      </span>
-      <span className="strength__label">{label}</span>
-    </div>
-  );
-}
-
 export function SignInForm({
   next,
   extensionLink = false,
@@ -100,299 +67,154 @@ export function SignInForm({
   next: string;
   extensionLink?: boolean;
 }): React.JSX.Element {
-  // Defence in depth: this component may be reused by a future page which has
-  // not already parsed its query string through the server-page validator.
   const safeDestination = safeNext(next);
   const [step, setStep] = useState<Step>({ name: 'email' });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
   const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [resending, setResending] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, resending, run, fail, notice, clear, redirect, feedback } = useAuthAction();
 
-  // Focus the revealed step's first field — screen-reader and keyboard users
-  // land where the flow continues.
   const focusRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     focusRef.current?.focus();
   }, [step.name]);
 
-  function moveTo(nextStep: Step): void {
-    setError(null);
-    setNotice(null);
-    setStep(nextStep);
-  }
-
   function backToEmail(): void {
+    clear();
     setPassword('');
-    setConfirm('');
     setCode('');
-    moveTo({ name: 'email' });
+    setStep({ name: 'email' });
   }
 
   async function continueWithEmail(): Promise<void> {
-    setBusy(true);
-    setError(null);
-    try {
-      const address = email.trim().toLowerCase();
-      const response = await fetch('/api/auth/lookup', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: address }),
-      });
-      if (!response.ok) {
-        setError(await apiErrorMessage(response));
-        return;
-      }
-      const mode = lookupResponseSchema.parse(await response.json());
-      setEmail(address);
-      switch (mode.mode) {
-        case 'signin':
-          moveTo({ name: 'password', email: address });
-          break;
-        case 'signup':
-          moveTo({ name: 'create', email: address });
-          break;
-        case 'oauth':
-          moveTo({ name: 'oauth-only', email: address, provider: mode.provider });
-          break;
-        case 'set-password':
-          await startRecovery(address, 'setup');
-          break;
-      }
-    } catch {
-      setError('Network error. Please try again.');
-    } finally {
-      setBusy(false);
+    const address = email.trim().toLowerCase();
+    const response = await postForm('/api/auth/lookup', { email: address });
+    if (!response.ok) {
+      fail((await readFormError(response)).message);
+      return;
+    }
+    const mode = lookupResponseSchema.parse(await response.json());
+    setEmail(address);
+    switch (mode.mode) {
+      case 'signin':
+        setStep({ name: 'password', email: address });
+        break;
+      case 'signup':
+        setStep({ name: 'create', email: address });
+        break;
+      case 'oauth':
+        setStep({ name: 'oauth-only', email: address, provider: mode.provider });
+        break;
+      case 'set-password':
+        await startRecovery(address, 'setup');
+        break;
     }
   }
 
   async function signInWithPassword(): Promise<void> {
     if (step.name !== 'password') return;
-    setBusy(true);
-    setError(null);
-    try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ identifier: step.email, password }),
-      });
-      if (!response.ok) {
-        setBusy(false);
-        setError(await apiErrorMessage(response));
-        return;
+    const response = await postForm('/api/auth/login', { identifier: step.email, password });
+    if (!response.ok) {
+      fail((await readFormError(response)).message);
+      return;
+    }
+    redirect(safeDestination);
+  }
+
+  async function savePassword(value: string): Promise<void> {
+    const { auth } = createClient();
+    if (step.name === 'create') {
+      const { data, error } = await auth.signUp({ email: step.email, password: value });
+      if (error !== null) {
+        fail(signInErrorMessage('signup', error));
+      } else if (data.session !== null) {
+        redirect(safeDestination);
+      } else {
+        setStep({ name: 'signup-code', email: step.email });
       }
-      // Full navigation (not a client transition) so Server Components render
-      // with the fresh auth cookies the route just set.
-      window.location.assign(safeDestination);
-    } catch {
-      setBusy(false);
-      setError('Network error. Please try again.');
+    } else if (step.name === 'new-password') {
+      const { error } = await auth.updateUser({ password: value });
+      if (error !== null) fail(signInErrorMessage('update-password', error));
+      else redirect(safeDestination);
     }
   }
 
-  async function createAccount(): Promise<void> {
-    if (step.name !== 'create') return;
-    const policy = checkPassword(password);
-    if (!policy.ok || password !== confirm) return;
-    setBusy(true);
-    setError(null);
-    const supabase = createClient();
-    const { error: signUpError } = await supabase.auth.signUp({ email: step.email, password });
-    setBusy(false);
-    if (signUpError !== null) {
-      setError(signInErrorMessage('signup', signUpError));
+  async function startRecovery(address: string, intent: RecoveryIntent): Promise<void> {
+    const response = await postForm('/api/auth/recovery/request', { identifier: address });
+    if (!response.ok) {
+      fail((await readFormError(response)).message);
       return;
     }
+    setPassword('');
     setCode('');
-    moveTo({ name: 'signup-code', email: step.email });
+    setStep({ name: 'recovery-code', email: address, intent });
+    if (step.name === 'recovery-code') notice('New code sent.');
   }
 
   async function resendSignupCode(): Promise<void> {
     if (step.name !== 'signup-code') return;
-    setResending(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const supabase = createClient();
-      const { error: resendError } = await supabase.auth.resend({
-        type: 'signup',
+    const { error } = await createClient().auth.resend({ type: 'signup', email: step.email });
+    if (error !== null) {
+      fail(signInErrorMessage('send', error));
+      return;
+    }
+    setCode('');
+    notice('New code sent. Check your inbox and junk folder.');
+  }
+
+  async function verifyCode(): Promise<void> {
+    if (!isCompleteCode(code)) return;
+    if (step.name === 'signup-code') {
+      const { error } = await createClient().auth.verifyOtp({
         email: step.email,
+        token: code,
+        type: 'signup',
       });
-      if (resendError !== null) {
-        setError(signInErrorMessage('send', resendError));
+      if (error !== null) fail(signInErrorMessage('verify', error));
+      else redirect(safeDestination);
+    } else if (step.name === 'recovery-code') {
+      const response = await postForm('/api/auth/recovery/verify', {
+        identifier: step.email,
+        code,
+      });
+      if (!response.ok) {
+        fail((await readFormError(response)).message);
         return;
       }
       setCode('');
-      setNotice('New code sent. Check your inbox and junk folder.');
-    } catch {
-      setError('Network error. Please try again.');
-    } finally {
-      setResending(false);
+      setStep({ name: 'new-password', email: step.email, intent: step.intent });
     }
   }
 
-  async function verifySignupCode(): Promise<void> {
-    if (step.name !== 'signup-code') return;
-    setBusy(true);
-    setError(null);
-    const supabase = createClient();
-    const { error: verifyError } = await supabase.auth.verifyOtp({
-      email: step.email,
-      token: code,
-      type: 'signup',
-    });
-    if (verifyError !== null) {
-      setBusy(false);
-      setError(signInErrorMessage('verify', verifyError));
-      return;
-    }
-    window.location.assign(safeDestination);
-  }
-
-  async function startRecovery(address: string, intent: RecoveryIntent): Promise<boolean> {
-    setError(null);
-    const response = await fetch('/api/auth/recovery/request', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ identifier: address }),
-    }).catch(() => null);
-    if (!response?.ok) {
-      setError(signInErrorMessage('recovery-send', { message: 'Error sending recovery email' }));
-      return false;
-    }
-    setCode('');
-    moveTo({ name: 'recovery-code', email: address, intent });
-    return true;
-  }
-
-  async function verifyRecoveryCode(): Promise<void> {
-    if (step.name !== 'recovery-code') return;
-    setBusy(true);
-    setError(null);
-    const response = await fetch('/api/auth/recovery/verify', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ identifier: step.email, code }),
-    }).catch(() => null);
-    setBusy(false);
-    if (!response?.ok) {
-      setError(signInErrorMessage('verify', { message: 'Token has expired or is invalid' }));
-      return;
-    }
-    setPassword('');
-    setConfirm('');
-    moveTo({ name: 'new-password', email: step.email, intent: step.intent });
-  }
-
-  async function saveNewPassword(): Promise<void> {
-    if (step.name !== 'new-password') return;
-    const policy = checkPassword(password);
-    if (!policy.ok || password !== confirm) return;
-    setBusy(true);
-    setError(null);
-    const supabase = createClient();
-    const { error: updateError } = await supabase.auth.updateUser({ password });
-    if (updateError !== null) {
-      setBusy(false);
-      setError(signInErrorMessage('update-password', updateError));
-      return;
-    }
-    window.location.assign(safeDestination);
-  }
-
-  async function continueWithProvider(provider: 'google' | 'github'): Promise<void> {
-    setError(null);
-    const supabase = createClient();
-    const { error: oauthError } = await supabase.auth.signInWithOAuth({
+  async function continueWithProvider(provider: Provider): Promise<void> {
+    const { error } = await createClient().auth.signInWithOAuth({
       provider,
       options: {
         redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeDestination)}`,
       },
     });
-    if (oauthError !== null) {
-      setError(`Could not start ${PROVIDER_LABELS[provider] ?? provider} sign-in. Try again.`);
-    }
+    if (error !== null) fail(`Could not start ${PROVIDER_LABELS[provider]} sign-in. Try again.`);
   }
 
-  const feedback = (
-    <>
-      {notice !== null && error === null ? (
-        <p className="meta" role="status" style={{ marginTop: '0.75rem' }}>
-          {notice}
-        </p>
-      ) : null}
-      {error !== null ? (
-        <p className="text-danger" role="alert" style={{ marginTop: '0.75rem' }}>
-          {error}
-        </p>
-      ) : null}
-    </>
-  );
+  function providerButton(provider: Provider): React.JSX.Element {
+    return (
+      <button
+        type="button"
+        className="btn btn--ghost btn--oauth"
+        disabled={busy}
+        onClick={() => void run(() => continueWithProvider(provider))}
+      >
+        {provider === 'google' ? <GoogleMark /> : <GitHubMark />} Continue with{' '}
+        {PROVIDER_LABELS[provider]}
+      </button>
+    );
+  }
 
   const changeEmail = (
     <button type="button" className="auth-form__forgot" disabled={busy} onClick={backToEmail}>
       Use a different email
     </button>
   );
-
-  const passwordPair = (submitLabel: string, busyLabel: string, autoComplete: 'new-password') => {
-    const policy = checkPassword(password);
-    const mismatch = confirm !== '' && password !== confirm;
-    return (
-      <>
-        <label className="uni-filter">
-          <span className="uni-filter__label">Password</span>
-          <input
-            ref={focusRef}
-            className="field"
-            type="password"
-            name="new-password"
-            autoComplete={autoComplete}
-            required
-            minLength={MIN_PASSWORD_LENGTH}
-            value={password}
-            onChange={(event) => {
-              setPassword(event.target.value);
-            }}
-          />
-        </label>
-        <StrengthMeter password={password} />
-        <p className="auth-form__hint">
-          At least {MIN_PASSWORD_LENGTH} characters. A few random words work well.
-        </p>
-        <label className="uni-filter">
-          <span className="uni-filter__label">Confirm password</span>
-          <input
-            className="field"
-            type="password"
-            name="confirm-password"
-            autoComplete={autoComplete}
-            required
-            value={confirm}
-            onChange={(event) => {
-              setConfirm(event.target.value);
-            }}
-          />
-        </label>
-        {mismatch ? (
-          <p className="auth-form__hint" role="alert">
-            The passwords don&apos;t match yet.
-          </p>
-        ) : null}
-        <button
-          type="submit"
-          className="btn btn--primary"
-          disabled={busy || !policy.ok || password !== confirm}
-        >
-          {busy ? busyLabel : submitLabel}
-        </button>
-      </>
-    );
-  };
 
   if (step.name === 'password') {
     return (
@@ -401,7 +223,7 @@ export function SignInForm({
           className="auth-form__stack"
           onSubmit={(event) => {
             event.preventDefault();
-            void signInWithPassword();
+            void run(signInWithPassword);
           }}
         >
           <p className="auth-step display">Welcome back</p>
@@ -417,6 +239,7 @@ export function SignInForm({
               name="password"
               autoComplete="current-password"
               required
+              readOnly={busy}
               value={password}
               onChange={(event) => {
                 setPassword(event.target.value);
@@ -430,7 +253,7 @@ export function SignInForm({
             type="button"
             className="auth-form__forgot"
             disabled={busy}
-            onClick={() => void startRecovery(step.email, 'reset')}
+            onClick={() => void run(() => startRecovery(step.email, 'reset'))}
           >
             Forgot password?
           </button>
@@ -440,22 +263,30 @@ export function SignInForm({
     );
   }
 
-  if (step.name === 'create') {
+  if (step.name === 'create' || step.name === 'new-password') {
+    const creating = step.name === 'create';
     return (
       <div className="auth-form">
-        <form
-          className="auth-form__stack"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void createAccount();
-          }}
+        <NewPasswordForm
+          busy={busy}
+          submitLabel={creating ? 'Create account' : 'Save password and sign in'}
+          busyLabel={creating ? 'Creating…' : 'Saving…'}
+          onSave={(value) => void run(() => savePassword(value))}
         >
-          <p className="auth-step display">Create your account</p>
-          <p className="meta">
-            We&apos;ll set up <strong>{step.email}</strong> with a password. {changeEmail}
-          </p>
-          {passwordPair('Create account', 'Creating…', 'new-password')}
-        </form>
+          {creating ? (
+            <>
+              <p className="auth-step display">Create your account</p>
+              <p className="meta">
+                We&apos;ll set up <strong>{step.email}</strong> with a password. {changeEmail}
+              </p>
+            </>
+          ) : (
+            <p className="meta">
+              {step.intent === 'setup' ? 'Choose a password for ' : 'Choose a new password for '}
+              <strong>{step.email}</strong>.
+            </p>
+          )}
+        </NewPasswordForm>
         {feedback}
       </div>
     );
@@ -469,17 +300,18 @@ export function SignInForm({
           className="auth-form__stack"
           onSubmit={(event) => {
             event.preventDefault();
-            void (isSignup ? verifySignupCode() : verifyRecoveryCode());
+            void run(verifyCode);
           }}
         >
           <p className="meta">
-            {!isSignup && step.intent === 'setup' ? (
+            {isSignup ? (
               <>
-                Your account needs a password. We emailed a code to <strong>{step.email}</strong>.
+                We emailed a code to <strong>{step.email}</strong>. Codes expire after an hour.
               </>
             ) : (
               <>
-                We emailed a code to <strong>{step.email}</strong>. Codes expire after an hour.
+                Check your primary email for the password{' '}
+                {step.intent === 'setup' ? 'setup' : 'reset'} code.
               </>
             )}
           </p>
@@ -494,6 +326,7 @@ export function SignInForm({
               autoComplete="one-time-code"
               placeholder="123456"
               required
+              readOnly={busy}
               value={code}
               onChange={(event) => {
                 setCode(normaliseCode(event.target.value));
@@ -503,16 +336,16 @@ export function SignInForm({
           <button
             type="submit"
             className="btn btn--primary"
-            disabled={busy || resending || !isCompleteCode(code)}
+            disabled={busy || !isCompleteCode(code)}
           >
-            {busy ? 'Verifying…' : 'Continue'}
+            {busy && !resending ? 'Verifying…' : 'Continue'}
           </button>
         </form>
         {isSignup ? (
           <CodeDeliveryHelp
             disabled={busy}
             sending={resending}
-            onResend={() => void resendSignupCode()}
+            onResend={() => void run(resendSignupCode, 'resend')}
           />
         ) : (
           <div className="auth-form__row">
@@ -520,23 +353,14 @@ export function SignInForm({
               type="button"
               className="btn btn--ghost"
               disabled={busy}
-              onClick={() => {
-                void startRecovery(step.email, step.intent).then((sent) => {
-                  if (sent) setNotice('New code sent.');
-                });
-              }}
+              onClick={() => void run(() => startRecovery(step.email, step.intent), 'resend')}
             >
-              Send a new code
+              {resending ? 'Sending new code…' : 'Send a new code'}
             </button>
           </div>
         )}
         <div className="auth-form__row">
-          <button
-            type="button"
-            className="btn btn--ghost"
-            disabled={busy || resending}
-            onClick={backToEmail}
-          >
+          <button type="button" className="btn btn--ghost" disabled={busy} onClick={backToEmail}>
             Use a different email
           </button>
         </div>
@@ -545,57 +369,22 @@ export function SignInForm({
     );
   }
 
-  if (step.name === 'new-password') {
-    return (
-      <div className="auth-form">
-        <form
-          className="auth-form__stack"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void saveNewPassword();
-          }}
-        >
-          <p className="meta">
-            {step.intent === 'setup' ? 'Choose a password for ' : 'Choose a new password for '}
-            <strong>{step.email}</strong>.
-          </p>
-          {passwordPair('Save password and sign in', 'Saving…', 'new-password')}
-        </form>
-        {feedback}
-      </div>
-    );
-  }
-
   if (step.name === 'oauth-only') {
-    const label = PROVIDER_LABELS[step.provider] ?? step.provider;
+    const provider =
+      step.provider === 'github' || step.provider === 'google' ? step.provider : null;
+    const label = provider === null ? step.provider : PROVIDER_LABELS[provider];
     return (
       <div className="auth-form">
         <p className="meta">
           <strong>{step.email}</strong> signs in with {label}. No password is set yet. {changeEmail}
         </p>
         <div className="auth-oauth" style={{ marginTop: '0.9rem' }}>
-          {step.provider === 'github' ? (
-            <button
-              type="button"
-              className="btn btn--ghost btn--oauth"
-              onClick={() => void continueWithProvider('github')}
-            >
-              <GitHubMark /> Continue with GitHub
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn--ghost btn--oauth"
-              onClick={() => void continueWithProvider('google')}
-            >
-              <GoogleMark /> Continue with Google
-            </button>
-          )}
+          {provider !== null ? providerButton(provider) : null}
           <button
             type="button"
             className="auth-form__forgot"
             disabled={busy}
-            onClick={() => void startRecovery(step.email, 'setup')}
+            onClick={() => void run(() => startRecovery(step.email, 'setup'))}
           >
             Set a password instead
           </button>
@@ -608,20 +397,8 @@ export function SignInForm({
   return (
     <div className="auth-form">
       <div className="auth-oauth">
-        <button
-          type="button"
-          className="btn btn--ghost btn--oauth"
-          onClick={() => void continueWithProvider('google')}
-        >
-          <GoogleMark /> Continue with Google
-        </button>
-        <button
-          type="button"
-          className="btn btn--ghost btn--oauth"
-          onClick={() => void continueWithProvider('github')}
-        >
-          <GitHubMark /> Continue with GitHub
-        </button>
+        {providerButton('google')}
+        {providerButton('github')}
       </div>
 
       <div className="auth-divider">
@@ -632,7 +409,7 @@ export function SignInForm({
         className="auth-form__stack"
         onSubmit={(event) => {
           event.preventDefault();
-          void continueWithEmail();
+          void run(continueWithEmail);
         }}
       >
         <label className="uni-filter">
@@ -645,6 +422,7 @@ export function SignInForm({
             required
             autoComplete="email"
             placeholder="you@example.com"
+            readOnly={busy}
             value={email}
             onChange={(event) => {
               setEmail(event.target.value);

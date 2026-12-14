@@ -18,13 +18,10 @@ export interface RetryScheduleInput {
  * after the local session has been forgotten.
  */
 export function nextRetryAlarmAt(input: RetryScheduleInput): number | null {
-  const candidates: number[] = [];
+  let earliest = input.pendingRevocations > 0 ? input.nowMs + REVOCATION_RETRY_MS : Infinity;
   if (input.linked) {
-    for (const entry of input.queue) candidates.push(entry.nextAttemptAtMs);
+    for (const entry of input.queue) earliest = Math.min(earliest, entry.nextAttemptAtMs);
   }
-  if (input.pendingRevocations > 0) {
-    candidates.push(input.nowMs + REVOCATION_RETRY_MS);
-  }
-  if (candidates.length === 0) return null;
-  return Math.max(Math.min(...candidates), input.nowMs + MIN_ALARM_DELAY_MS);
+  if (earliest === Infinity) return null;
+  return Math.max(earliest, input.nowMs + MIN_ALARM_DELAY_MS);
 }

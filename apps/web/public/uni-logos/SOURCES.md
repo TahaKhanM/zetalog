@@ -1,143 +1,55 @@
-# University logo provenance
+# University marks
 
-Every asset in this directory is a square avatar-style mark published by the
-university itself on its own web properties (brand/press pages or self-served
-icon assets: apple-touch-icons, web-app-manifest icons, high-resolution
-favicons). Nothing here comes from LinkedIn, Wikipedia, or any other
-third-party platform or aggregator. Universities whose own properties publish
-no usable square mark at >= 96 px keep their monogram chip (see
-`apps/web/lib/uni-brand.ts` — removing a `CURATED_LOGOS` entry is the
-per-university kill-switch).
+The [bulk manifest](../../lib/uni-logos-bulk.json) lists the source and original
+dimensions of each icon in `bulk/`. The collector converts these to 64 px PNGs.
+A missing mark falls back to the [university monogram](../../lib/uni-brand.ts).
 
-All assets fetched 2026-07-21.
+## Supplied artwork
 
-| File                                                                        | Source URL (university-owned)                                                                                    | Size / format                      | Notes                                                                                                                                                                                                                                                                                                                                                                                        |
-| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `university-of-oxford.svg`                                                  | <https://www.ox.ac.uk/themes/custom/numiko/favicon/favicon.svg?v=2>                                              | SVG, 512x512 canvas                | Site favicon, declared on <https://www.ox.ac.uk/>. Byte-identical to origin (SHA-256 `48b0b393…`).                                                                                                                                                                                                                                                                                           |
-| `university-of-cambridge.png`                                               | <https://www.undergraduate.study.cam.ac.uk/themes/upstream/cambridge_theme/apple-touch-icon.png>                 | PNG, 512x512                       | Apple touch icon declared on the University of Cambridge undergraduate-study site (cam.ac.uk property).                                                                                                                                                                                                                                                                                      |
-| `imperial-college-london.svg`                                               | <https://www.imperial.ac.uk/assets/website/images/favicon/favicon.svg>                                           | SVG, 310x310 viewBox               | Site favicon, declared on <https://www.imperial.ac.uk/>.                                                                                                                                                                                                                                                                                                                                     |
-| `university-of-warwick.png`                                                 | <https://d36jn9qou1tztq.cloudfront.net/static_war/render/id7/images/android-chrome-512x512.png>                  | PNG, 512x512                       | Listed (`purpose: any`) in Warwick's web-app manifest <https://d36jn9qou1tztq.cloudfront.net/static_war/manifest.json.145907410054>, which is declared on <https://warwick.ac.uk/>; the CloudFront host is Warwick's own static-asset CDN (`static_war`, ID7 design system).                                                                                                                 |
-| `university-college-london-university-of-london.png`                        | <https://cdn.ucl.ac.uk/favicons/android-chrome-192x192.png>                                                      | PNG, 192x192                       | Declared on <https://www.ucl.ac.uk/>; cdn.ucl.ac.uk is UCL's own asset host.                                                                                                                                                                                                                                                                                                                 |
-| `london-school-of-economics-and-political-science-university-of-london.png` | <https://www.lse.ac.uk/_mClaLQ_ae28cc3c-6eb4-4cbb-a652-fc4c8486663d/static/favicon/android-chrome-512x512.png>   | PNG, 512x512                       | Listed in LSE's web-app manifest (`site.webmanifest`), declared on <https://www.lse.ac.uk/>.                                                                                                                                                                                                                                                                                                 |
-| `university-of-durham.png`                                                  | <https://www.durham.ac.uk/media/durham-university/site-assets/image/favicons/apple-touch-icon.png>               | PNG, 180x180                       | Apple touch icon declared on <https://www.durham.ac.uk/>.                                                                                                                                                                                                                                                                                                                                    |
-| `university-of-bristol.png`                                                 | <https://www.bristol.ac.uk/assets/responsive-web-project/2.7.2/favicons/android-chrome-512x512.png>              | PNG, 512x512                       | Listed in Bristol's web-app manifest, declared on <https://www.bristol.ac.uk/>.                                                                                                                                                                                                                                                                                                              |
-| `university-of-glasgow.png`                                                 | <https://www.gla.ac.uk/3t4/img/hd_hi.png>                                                                        | PNG, 128x128                       | Apple touch icon (`sizes="128x128"`) declared on <https://www.gla.ac.uk/>.                                                                                                                                                                                                                                                                                                                   |
-| `university-of-bath.png`                                                    | <https://www.bath.ac.uk/lens/127/assets/university-of-bath/images/favicon/android/android-chrome-192x192.png>    | PNG, 192x192                       | Declared on <https://www.bath.ac.uk/>.                                                                                                                                                                                                                                                                                                                                                       |
-| `university-of-st-andrews.png`                                              | <https://www.st-andrews.ac.uk/android-chrome-512x512.png>                                                        | PNG, 512x512                       | Listed in St Andrews' web-app manifest (`/site.webmanifest`), declared on <https://www.st-andrews.ac.uk/>.                                                                                                                                                                                                                                                                                   |
-| `university-of-leeds.png`                                                   | <https://jaducdn.leeds.ac.uk/uol-ds/1.0.20/favicons/web-app-manifest-512x512.png>                                | PNG, 512x512                       | Listed in Leeds' web-app manifest, declared on <https://www.leeds.ac.uk/>; jaducdn.leeds.ac.uk is the university's own design-system CDN.                                                                                                                                                                                                                                                    |
-| `the-university-of-sheffield.png`                                           | <https://www.sheffield.ac.uk/themes/custom/uos_public/favicon.svg>                                               | PNG, 512x512 (rasterised from SVG) | Site favicon declared on <https://www.sheffield.ac.uk/>. The published SVG embeds `prefers-color-scheme` media queries whose dark branch renders white-on-transparent (invisible on the badge's white chip), so the light-scheme rendering was rasterised at 512 px with no other modification.                                                                                              |
-| `university-of-birmingham.png`                                              | <https://www.birmingham.ac.uk/_s1t51Q_7437b90e-9b20-4fe5-8166-6aa753d22701/static/img/icons/favicon-512x512.png> | PNG, 512x512                       | Declared on <https://www.birmingham.ac.uk/>.                                                                                                                                                                                                                                                                                                                                                 |
-| `university-of-exeter.png`                                                  | <https://www.exeter.ac.uk/v8media/global/images/favicon.ico>                                                     | PNG, 256x256 (extracted from ICO)  | Site favicon declared on <https://www.exeter.ac.uk/>; the ICO's single entry is a 256x256 PNG, extracted verbatim from the container.                                                                                                                                                                                                                                                        |
-| `university-of-edinburgh.svg`                                               | <https://www.myed.ed.ac.uk/myed-progressive/assets/favicon/icon.svg>                                             | SVG, 612x612 canvas                | The University's circular emblem, black on transparent (renders as dark ink on the badge's white chip) — the SVG favicon declared on the MyEd portal <https://www.myed.ed.ac.uk/> (ed.ac.uk property). Byte-identical to origin (SHA-256 `7976fd54…`). The same roundel the University publishes as its default og:image on <https://www.ed.ac.uk/> (`uoe-logo-centred-black.png`, 144x144). |
-| `king-s-college-london-university-of-london.svg`                            | <https://www.kcl.ac.uk/SiteElements/2017/images/kcl-logo.svg>                                                    | SVG, 477x363 viewBox               | KCL's primary logo: white stacked wordmark on its own solid red block (`#e2231a`) — the university's avatar-style mark, served as the site-header logo on <https://www.kcl.ac.uk/>. Byte-identical to origin (SHA-256 `f30114ae…`). Near-square (1.31:1), not the wide lockup the round-1 skip assumed; reassessed and collected in round 2.                                                 |
-| `university-of-nottingham.png`                                              | <https://moodle.nottingham.ac.uk/pluginfile.php/1/core_admin/favicon/256x256/1782818284/icon.png>                | PNG, 189x189                       | The castle symbol, white-out on solid Nottingham Blue — the site icon the university uploaded to its own Moodle (moodle.nottingham.ac.uk). The page declares the `/64x64/` favicon path; requesting a larger size path returns the 189x189 original upload, copied byte-identical (SHA-256 `60e79473…`).                                                                                     |
+The following 200 px JPEGs were supplied directly and converted to PNG.
+No source URLs were provided. Nottingham uses a monogram because the supplied
+castle artwork was marked for internal use.
 
-## Skipped (own properties publish no usable square mark >= 96 px)
+- `cardiff-university.png`
+- `king-s-college-london-university-of-london.png`
+- `queen-mary-university-of-london.png`
+- `university-of-manchester.png`
+- `university-of-southampton.png`
 
-Round 2 (2026-07-21) went beyond favicons: brand/press/visual-identity pages,
-web-app manifests, apple-touch-icons, and login/portal subsites were swept for
-each remaining university. The four below still publish nothing usable.
+## University sources
 
-| Slug                              | Why                                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `university-of-manchester`        | Round 2: the brand site (redirects to staffnet.manchester.ac.uk/brand) shows only wide-lockup GIFs and its logo-downloads page is Shibboleth-gated; every property checked (www, library, research portal, Shibboleth login) serves the 206x86 lockup and a 16 px favicon.ico. No self-published square mark.                                                                                    |
-| `queen-mary-university-of-london` | Round 2: 16 px favicon.ico only; `/site.webmanifest` is an HTTP 300 stub; no public brand pages; the `ow-assets` icon directory holds a UI sprite and the wide `Queen-Mary_Est_1785…` lockup (1208x218). QMplus (Moodle) also serves only an .ico favicon.                                                                                                                                       |
-| `university-of-southampton`       | Round 2: the main site's only square mark is still `shield-white.svg` (white-on-transparent — vanishes on the white chip); the brand toolkit redirects to SharePoint login. The Delhi-campus site publishes the coloured shield only with "DELHI" beneath it (campus mark, would misrepresent), and its own favicon is a 32 px "S" upscaled. No coloured/solid shield for the university proper. |
-| `cardiff-university`              | Round 2: cardiff.ac.uk Cloudflare-gates curl (403); checked in a real browser instead — the homepage declares only a 16/32/48 px favicon.ico on Cardiff's CloudFront CDN (d3q5dbq2rziek), no touch/manifest icons, and the only public logo form is the bilingual stacked wordmark (CARDIFF UNIVERSITY / PRIFYSGOL CAERDYDD) — illegible at 20 px. Brand guidance is intranet-gated.             |
+Birmingham and St Andrews were resized. Warwick combines the crest with a lavender
+background. Exeter and Pennsylvania use the PNG embedded in the original icon.
 
-> Post-collection note (2026-07-21): `university-of-birmingham.png` and
-> `university-of-st-andrews.png` were resized to <=256px / optimised for page
-> weight; the byte-identical originals remain in git history at commit 87d4936.
-
-> Warwick removed (2026-07-21): their own icon assets publish only the monochrome coat-of-arms crest (black/light, white/dark), illegible at 20px and off-brand. Reverted to the aubergine 'W' monogram — sharper and on-brand. The removed original remains in git history.
-
-> Warwick re-added (2026-07-21, owner direction): crest artwork is Warwick's own
-> apple-touch-icon (https://d36jn9qou1tztq.cloudfront.net/static_war/render/id7/images/apple-touch-icon-180x180.png.265479534550,
-> declared from warwick.ac.uk), composited via luminance mask onto a lavender tile
-> (#b1a4e6) to match the university's avatar-style presentation. Transformation:
-> background fill only; crest ink untouched. 180x180.
-
-> Nottingham unmapped (2026-07-21, controller adjudication): the university's
-> public brand page labels the square castle mark 'internal use'. Using it while
-> documenting that fact would knowingly disregard the owner's stated wishes —
-> unlike the nominative-use posture of every other mark. Asset retained on disk;
-> remap only with permission or a stance change.
-
-## Owner-supplied marks (2026-07-21)
-
-> Manchester, KCL (replacing the earlier kcl-logo.svg collect), QMUL,
-> Nottingham, Southampton, and Cardiff were manually collected by the project
-> owner and supplied as 200x200 avatar-style marks of each university's
-> official artwork (JPEG originals in the owner's files; converted to PNG,
-> no other transformation). No source URLs are claimed for these six.
-> Nottingham: wired as an explicit OWNER OVERRIDE of the internal-use
-> adjudication recorded above; recommend seeking written permission first
-> if any brand team is approached. Edinburgh's owner-supplied copy was NOT
-> installed — the repo keeps the vector SVG of the same emblem collected
-> from the university's own site (higher quality, cleaner provenance).
-
-## Round 3 (2026-09-03): US universities
-
-Square avatar-style marks from university-owned homepages, manifests, and
-brand pages. Same house rules as the UK rounds: never LinkedIn, Wikipedia,
-seeklogo, or any other third-party aggregator.
-
-| File                                          | Source URL (university-owned)                                                                                                                 | Size / format                     | Notes                                                                                                                                                                                                                                                                               |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `massachusetts-institute-of-technology.png`   | <https://www.mit.edu/themes/mit/assets/favicon/favicon-512x512.png>                                                                           | PNG, 512x512                      | Listed in MIT's web-app manifest, declared on <https://www.mit.edu/>. Three-bar mark (white on black).                                                                                                                                                                              |
-| `stanford-university.png`                     | <https://www.stanford.edu/icon1.png>                                                                                                          | PNG, 192x192                      | Site icon (`sizes="192x192"`) declared on <https://www.stanford.edu/>. Athletic S + El Palo Alto tree on black.                                                                                                                                                                     |
-| `harvard-university.png`                      | <https://www.harvard.edu/wp-content/uploads/2020/10/cropped-logo-branding-compressed.png>                                                     | PNG, 512x512                      | WordPress site icon declared on <https://www.harvard.edu/> (the `?w=192` variant is a resize of this original). Veritas shield on black.                                                                                                                                            |
-| `princeton-university.png`                    | <https://www.princeton.edu/themes/custom/hobbes/icons/android-chrome-512x512.png>                                                             | PNG, 512x512                      | Listed in Princeton's web-app manifest, declared on <https://www.princeton.edu/>. Shield on black.                                                                                                                                                                                  |
-| `university-of-california-berkeley.svg`       | <https://www.berkeley.edu/favicon.svg?v=2>                                                                                                    | SVG, 512x512 canvas               | Site favicon, declared on <https://www.berkeley.edu/>. Berkeley Blue tile with gold C. Byte-identical to origin.                                                                                                                                                                    |
-| `carnegie-mellon-university.png`              | <https://www.cmu.edu/themes/custom/cmu_base/images/wordmarksquare-red-600x600.png>                                                            | PNG, 600x600                      | Official square University Logo (white stacked wordmark on Carnegie Red), published on www.cmu.edu and referenced from the brand site's structured data at <https://brand.cmu.edu/visual-identity/carnegie-mellon-trademarks/university-logo>.                                      |
-| `cornell-university.png`                      | <https://www.cornell.edu/web-app-manifest-512x512.png>                                                                                        | PNG, 512x512                      | Listed (`purpose: maskable`) in Cornell's web-app manifest, declared on <https://www.cornell.edu/>. Simplified circular shield on black. Prefer this over the 180 px apple-touch-icon of the same mark.                                                                             |
-| `yale-university.png`                         | <https://www.yale.edu/sites/all/themes/yale_blue/images/favicons/android-chrome-192x192.png>                                                  | PNG, 192x192                      | Listed in Yale's web-app manifest. White serif Y on Yale Blue; this is the university's intended square web icon.                                                                                                                                                                   |
-| `university-of-chicago.png`                   | <https://bpb-us-w2.wpmucdn.com/voices.uchicago.edu/dist/9/4361/files/2023/11/cropped-UChicago_Shield_2Color_Maroon_WhiteFill_RGB-480x480.png> | PNG, 480x480                      | Apple-touch icon declared on the University's Creative site <https://creative.uchicago.edu/>. Hosted on voices.uchicago.edu (UChicago Voices / university WordPress). Maroon phoenix shield on black.                                                                               |
-| `university-of-pennsylvania.png`              | <https://www.upenn.edu/themes/custom/penn_global/assets/img/simplified-shield.ico>                                                            | PNG, 229x256 (extracted from ICO) | Simplified shield declared as the site favicon on <https://www.upenn.edu/> (documented there for avatars/favicons). The ICO's single entry is a 229x256 PNG, extracted verbatim from the container, same method as Exeter. Near-square (1.12:1).                                    |
-| `california-institute-of-technology.png`      | <https://www.caltech.edu/static/core/img/favicon-192.png>                                                                                     | PNG, 192x192                      | Site icon (`sizes="192x192"`) declared on <https://www.caltech.edu/>. White C on Caltech Orange.                                                                                                                                                                                    |
-| `university-of-michigan-ann-arbor.png`        | <https://brand.umich.edu/assets/brand/style-guide/logo-guidelines/U-M_Logo-Hex.png>                                                           | PNG, 632x671                      | Primary logo published on the University's brand site <https://brand.umich.edu/logos/>. Maize Block M over "UNIVERSITY OF MICHIGAN" on Michigan Blue. Near-square (0.94:1); `object-fit: contain` on the white badge chip. The homepage itself Cloudflare-gates unattended fetches. |
-| `university-of-illinois-urbana-champaign.png` | <https://cdn.brand.illinois.edu/touch-icon-180x180.png>                                                                                       | PNG, 180x180                      | Apple-touch icon (`sizes="180x180"`) declared on <https://illinois.edu/>; cdn.brand.illinois.edu is Illinois's own brand CDN. Block I.                                                                                                                                              |
-| `the-university-of-texas-at-austin.png`       | <https://www.utexas.edu/android-chrome-512x512.png>                                                                                           | PNG, 512x512                      | Listed in UT Austin's web-app manifest, declared on <https://www.utexas.edu/>. Burnt-orange shield.                                                                                                                                                                                 |
-| `duke-university.png`                         | <https://www.duke.edu/wp-content/uploads/2025/12/cropped-dfavicon-1-192x192.png>                                                              | PNG, 192x192                      | WordPress site icon (`sizes="192x192"`) declared on <https://www.duke.edu/>. White serif D on Duke Navy.                                                                                                                                                                            |
-| `university-of-missouri-kansas-city.png`      | <https://library.umkc.edu/wp-content/uploads/2021/10/favicon-300x300.png>                                                                     | PNG, 300x300                      | Apple-touch / 192px site icon declared on <https://library.umkc.edu/> (umkc.edu property). UMKC flame mark on UMKC blue — the homepage itself publishes no link-rel icon (bot-gated 404 without a browser UA). Copied byte-identical.                                               |
-
-### Skipped (US, 2026-09-03 — own properties publish no usable square mark >= 96 px)
-
-These keep their monogram chips (all five carry `CURATED_BRANDS` colours, so
-the chips render in official brand colours).
-
-| Slug                                   | Why official collection failed                                                                                                                                                                                                                                      |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `columbia-university`                  | Homepage Cloudflare-gates unattended fetches. The visual-identity favicon page describes the modern crown but does not publish a file; "Download A Logo" at downloads.visualidentity.columbia.edu is UNI/CAS-gated. No public >=96 px square mark.                  |
-| `new-york-university`                  | Homepage serves a 16 px favicon.ico only. Brand-guideline pages are NetID-gated (HTTP 202 empty body). Public properties show the torch-in-the-box as part of a wide lockup, not a square avatar at >=96 px.                                                        |
-| `georgia-institute-of-technology`      | Homepage favicon.ico is 48 px. `apple-touch-icon.png` is declared on brand.gatech.edu but returns 404. Logo ZIP downloads require a GT login. Public marks on the brand site are wide wordmarks (the interlocking GT is not published as a standalone square file). |
-| `university-of-california-los-angeles` | Homepage apple-touch-icon is 56x56. brand.ucla.edu publishes the campus wordmark (133x43) and page photos of the seal, not a square avatar. The campus-logo ZIP is referenced via a download wrapper whose S3 host does not resolve.                                |
-| `university-of-washington`             | Homepage apple-touch-icon is 57x57. The official Block W PNG published on the brand logos page (<https://www.washington.edu/brand/brand-elements/logos/>) is 450x303, not square. No touch/manifest icon >=96 px.                                                   |
-
-## Bulk self-served icon collection (`bulk/`, 2026-09-03)
-
-Everything under `bulk/` was collected by `apps/web/scripts/collect-uni-icons.mjs`,
-which fetches each seeded university's OWN homepage and downloads the square
-icon the institution itself publishes (apple-touch/manifest/link-rel icons,
-served from its own web properties) — the same provenance class as the
-hand-collected marks above, applied at scale. Per-file provenance (exact
-source URL and original dimensions) lives in the generated manifest
-`apps/web/lib/uni-logos-bulk.json`.
-
-Method and gates:
-
-- HTTPS only, fetched directly from the university's domain (or its `www.`
-  host); never a third-party aggregator, CDN cache, or scraping service.
-- Source raster at least 32 px on its short side and roughly square
-  (favicons are designed to read at tiny sizes; badges render at 20–46 px).
-  Icons are normalised to 64 px PNG tiles flattened onto white.
-- Flat/blank tiles are rejected; byte-identical icons appearing across more
-  than three unrelated registrable domains are dropped as CMS/template
-  defaults (a university system sharing one mark across its own campuses is
-  kept).
-- Hand curation always outranks collection: slugs present in
-  `CURATED_BRANDS`/`CURATED_LOGOS` are never collected, so a deliberate
-  "monogram chip, no logo" decision stands.
-- Kill-switch: add a slug to `BULK_LOGO_DENYLIST` in `apps/web/lib/uni-brand.ts`
-  (takedown requests, illegible marks) to revert that university to its
-  monogram chip immediately; re-running the collector refreshes the set.
+- [california-institute-of-technology.png](https://www.caltech.edu/static/core/img/favicon-192.png)
+- [carnegie-mellon-university.png](https://www.cmu.edu/themes/custom/cmu_base/images/wordmarksquare-red-600x600.png)
+- [cornell-university.png](https://www.cornell.edu/web-app-manifest-512x512.png)
+- [duke-university.png](https://www.duke.edu/wp-content/uploads/2025/12/cropped-dfavicon-1-192x192.png)
+- [harvard-university.png](https://www.harvard.edu/wp-content/uploads/2020/10/cropped-logo-branding-compressed.png)
+- [imperial-college-london.svg](https://www.imperial.ac.uk/assets/website/images/favicon/favicon.svg)
+- [london-school-of-economics-and-political-science-university-of-london.png](https://www.lse.ac.uk/_mClaLQ_ae28cc3c-6eb4-4cbb-a652-fc4c8486663d/static/favicon/android-chrome-512x512.png)
+- [massachusetts-institute-of-technology.png](https://www.mit.edu/themes/mit/assets/favicon/favicon-512x512.png)
+- [princeton-university.png](https://www.princeton.edu/themes/custom/hobbes/icons/android-chrome-512x512.png)
+- [stanford-university.png](https://www.stanford.edu/icon1.png)
+- [the-university-of-sheffield.png](https://www.sheffield.ac.uk/themes/custom/uos_public/favicon.svg)
+- [the-university-of-texas-at-austin.png](https://www.utexas.edu/android-chrome-512x512.png)
+- [university-college-london-university-of-london.png](https://cdn.ucl.ac.uk/favicons/android-chrome-192x192.png)
+- [university-of-bath.png](https://www.bath.ac.uk/lens/127/assets/university-of-bath/images/favicon/android/android-chrome-192x192.png)
+- [university-of-birmingham.png](https://www.birmingham.ac.uk/_s1t51Q_7437b90e-9b20-4fe5-8166-6aa753d22701/static/img/icons/favicon-512x512.png)
+- [university-of-bristol.png](https://www.bristol.ac.uk/assets/responsive-web-project/2.7.2/favicons/android-chrome-512x512.png)
+- [university-of-california-berkeley.svg](https://www.berkeley.edu/favicon.svg?v=2)
+- [university-of-cambridge.png](https://www.undergraduate.study.cam.ac.uk/themes/upstream/cambridge_theme/apple-touch-icon.png)
+- [university-of-chicago.png](https://bpb-us-w2.wpmucdn.com/voices.uchicago.edu/dist/9/4361/files/2023/11/cropped-UChicago_Shield_2Color_Maroon_WhiteFill_RGB-480x480.png)
+- [university-of-durham.png](https://www.durham.ac.uk/media/durham-university/site-assets/image/favicons/apple-touch-icon.png)
+- [university-of-edinburgh.svg](https://www.myed.ed.ac.uk/myed-progressive/assets/favicon/icon.svg)
+- [university-of-exeter.png](https://www.exeter.ac.uk/v8media/global/images/favicon.ico)
+- [university-of-glasgow.png](https://www.gla.ac.uk/3t4/img/hd_hi.png)
+- [university-of-illinois-urbana-champaign.png](https://cdn.brand.illinois.edu/touch-icon-180x180.png)
+- [university-of-leeds.png](https://jaducdn.leeds.ac.uk/uol-ds/1.0.20/favicons/web-app-manifest-512x512.png)
+- [university-of-michigan-ann-arbor.png](https://brand.umich.edu/assets/brand/style-guide/logo-guidelines/U-M_Logo-Hex.png)
+- [university-of-missouri-kansas-city.png](https://library.umkc.edu/wp-content/uploads/2021/10/favicon-300x300.png)
+- [university-of-oxford.svg](https://www.ox.ac.uk/themes/custom/numiko/favicon/favicon.svg?v=2)
+- [university-of-pennsylvania.png](https://www.upenn.edu/themes/custom/penn_global/assets/img/simplified-shield.ico)
+- [university-of-st-andrews.png](https://www.st-andrews.ac.uk/android-chrome-512x512.png)
+- [university-of-warwick.png](https://d36jn9qou1tztq.cloudfront.net/static_war/render/id7/images/apple-touch-icon-180x180.png.265479534550)
+- [yale-university.png](https://www.yale.edu/sites/all/themes/yale_blue/images/favicons/android-chrome-192x192.png)

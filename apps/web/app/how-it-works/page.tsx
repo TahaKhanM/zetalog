@@ -5,11 +5,11 @@ import Link from 'next/link';
 import { OFFICIAL_CHROME_WEB_STORE_URL, chromeWebStoreUrl } from '@/lib/chrome-store';
 
 export const metadata: Metadata = {
+  alternates: { canonical: '/how-it-works' },
   title: 'How ZetaLog works',
   description: 'Learn how to install ZetaLog, record Zetamac games and sync eligible scores.',
 };
 
-/** Static product page. There is no data to revalidate here. */
 export const dynamic = 'force-static';
 
 const ZETAMAC_URL = 'https://arithmetic.zetamac.com';
@@ -236,9 +236,10 @@ export default function HowItWorksPage(): React.JSX.Element {
               <Link href="/signin" className="btn btn--ghost">
                 Sign in
               </Link>
-              <Link href="/link" className="btn btn--primary">
+              {/* Chrome injects the linking script on document navigation to /link. */}
+              <a href="/link" className="btn btn--primary">
                 Link extension
-              </Link>
+              </a>
             </div>
           </div>
           <figure className="hiw-screen hiw-screen--sync">

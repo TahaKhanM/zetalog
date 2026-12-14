@@ -1,12 +1,10 @@
-import type { RankableDuration } from '@zetalog/shared';
+import { RANKABLE_DURATIONS, type RankableDuration } from '@zetalog/shared';
 import { z } from 'zod';
 
 import {
-  adminGameRowSchema,
   backfillGameRowSchema,
   gameRowSchema,
   leaderboardEntrySchema,
-  parseRows,
   profileRowSchema,
   universityRowSchema,
   type AdminGameRow,
@@ -16,15 +14,8 @@ import {
   type ProfileRow,
   type UniversityRow,
 } from './rows';
+import { personalBests, type MeGame, type PersonalBest } from '../me';
 import type { Db } from '../supabase/database';
-
-/**
- * Typed reads over Supabase. Every function takes the client as a parameter so
- * callers choose the right one — the anon/cookie client (RLS-scoped) for public
- * and own-data reads, the service client (RLS-bypassing) for the admin queue.
- * PostgREST returns untyped JSON, so each result is validated through the
- * schemas in {@link rows} before it leaves this module.
- */
 
 /** The minimal PostgREST response shape both helpers rely on. */
 interface Response {
@@ -39,7 +30,7 @@ async function fetchList<T>(
 ): Promise<T[]> {
   const { data, error } = await query;
   if (error !== null) throw new Error(`${context}: ${error.message}`);
-  return parseRows(schema, data ?? []);
+  return z.array(schema).parse(data ?? []);
 }
 
 async function fetchMaybe<T>(
@@ -62,12 +53,6 @@ export const PUBLIC_BOARD_LIMIT = 500;
 export const OWN_HISTORY_LIMIT = 1000;
 export const ADMIN_QUEUE_LIMIT = 100;
 
-/**
- * Best score per user at one duration, highest first (display name breaks
- * ties for a stable order). Scoped to one university when `universitySlug` is
- * given. Reads the `leaderboard_entries` view, which already restricts to
- * accepted, rankable games and named profiles.
- */
 export function getLeaderboard(client: Db, query: LeaderboardQuery): Promise<LeaderboardEntry[]> {
   let builder = client.from('leaderboard_entries').select('*').eq('duration', query.duration);
   if (query.universitySlug !== undefined) {
@@ -94,22 +79,28 @@ export interface UniversityOption {
   readonly name: string;
 }
 
-/**
- * The universities that currently have at least one ranked entry, deduplicated
- * and sorted by name — the source for the `/` university filter select.
- */
+// PostgREST caps each response. Skip the rest of a repeated slug across page boundaries.
 export async function getUniversityOptions(client: Db): Promise<UniversityOption[]> {
-  const rows = await fetchList(
-    client
+  const pageSize = 1000;
+  const bySlug = new Map<string, UniversityOption>();
+  let after: string | undefined;
+  for (;;) {
+    const query = client
       .from('leaderboard_entries')
       .select('university_slug, university_name')
-      .not('university_slug', 'is', null),
-    universityOptionSchema,
-    'getUniversityOptions',
-  );
-  const bySlug = new Map<string, UniversityOption>();
-  for (const row of rows) {
-    bySlug.set(row.university_slug, { slug: row.university_slug, name: row.university_name });
+      .not('university_slug', 'is', null)
+      .order('university_slug')
+      .limit(pageSize);
+    const rows = await fetchList(
+      after === undefined ? query : query.gt('university_slug', after),
+      universityOptionSchema,
+      'getUniversityOptions',
+    );
+    for (const row of rows) {
+      bySlug.set(row.university_slug, { slug: row.university_slug, name: row.university_name });
+    }
+    if (rows.length < pageSize) break;
+    after = rows.at(-1)?.university_slug;
   }
   return [...bySlug.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -141,11 +132,6 @@ export function getProfile(client: Db, userId: string): Promise<ProfileRow | nul
   );
 }
 
-/**
- * A user's own games, most recently received first — the `/me` history table.
- * The caller passes the user's cookie client; RLS restricts the read to their
- * own rows, and the explicit filter documents that intent.
- */
 export function getOwnGames(client: Db, userId: string): Promise<GameRow[]> {
   return fetchList(
     client
@@ -159,51 +145,31 @@ export function getOwnGames(client: Db, userId: string): Promise<GameRow[]> {
   );
 }
 
-/** A bounded offset page. Offset pagination is intentionally a foundation API:
- * callers can migrate to a cursor later without exposing unbounded history.
- */
-export interface PageRequest {
-  readonly offset?: number;
-  readonly limit?: number;
-}
-
-export interface Page<T> {
-  readonly items: readonly T[];
-  readonly nextOffset: number | null;
-}
-
-const DEFAULT_PAGE_SIZE = 50;
-const MAX_PAGE_SIZE = 100;
-
-function pageBounds(request: PageRequest = {}): { offset: number; limit: number } {
-  const offset = request.offset ?? 0;
-  const limit = request.limit ?? DEFAULT_PAGE_SIZE;
-  if (!Number.isSafeInteger(offset) || offset < 0)
-    throw new Error('page offset must be a non-negative integer');
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE)
-    throw new Error(`page limit must be between 1 and ${String(MAX_PAGE_SIZE)}`);
-  return { offset, limit };
-}
-
-/** Bounded, deterministic foundation for a user's game-history API. */
-export async function getOwnGamesPage(
+// A capped history cannot tell us a lifetime best. Fetch just the maximum
+// and an exact count for each duration when the dashboard fills its window.
+export async function getPersonalBests(
   client: Db,
   userId: string,
-  request: PageRequest = {},
-): Promise<Page<GameRow>> {
-  const { offset, limit } = pageBounds(request);
-  const rows = await fetchList(
-    client
-      .from('games')
-      .select('*')
-      .eq('user_id', userId)
-      .order('received_at', { ascending: false })
-      .range(offset, offset + limit),
-    gameRowSchema,
-    'getOwnGamesPage',
+  games: readonly MeGame[],
+): Promise<PersonalBest[]> {
+  if (games.length < OWN_HISTORY_LIMIT) return personalBests(games);
+  const results = await Promise.all(
+    RANKABLE_DURATIONS.toReversed().map(async (duration) => {
+      const { data, error, count } = await client
+        .from('games')
+        .select('server_score', { count: 'exact' })
+        .eq('user_id', userId)
+        .eq('rankable_duration', duration)
+        .eq('status', 'accepted')
+        .order('server_score', { ascending: false })
+        .limit(1);
+      if (error !== null) throw new Error(`getPersonalBests: ${error.message}`);
+      if (!data.length) return null;
+      const best = z.number().int().nonnegative().parse(data[0]?.server_score);
+      return { duration, best, count: z.number().int().positive().parse(count) };
+    }),
   );
-  const items = rows.slice(0, limit);
-  return { items, nextOffset: rows.length > limit ? offset + limit : null };
+  return results.filter((best) => best !== null);
 }
 
 /** A game as the extension backfills it (camelCase, no telemetry/validation). */
@@ -217,11 +183,7 @@ export interface BackfillGame {
   readonly status: GameStatus;
 }
 
-/**
- * A user's recent games for the extension to backfill after linking, newest
- * first and capped. Excludes the telemetry/validation blobs to keep the payload
- * small; the extension rebuilds settings from the fingerprint.
- */
+// The extension reconstructs settings from the fingerprint, so omit the telemetry.
 export async function getRecentGamesForUser(
   client: Db,
   userId: string,
@@ -252,10 +214,7 @@ export async function getRecentGamesForUser(
 
 const aliasEmailSchema = z.object({ email: z.string() });
 
-/**
- * The user's verified university alias email, or null when none is verified. MUST be called with the service
- * client — `uni_verifications` has no client policies by design.
- */
+// Only the service role can read verified aliases.
 export async function getVerifiedAliasEmail(service: Db, userId: string): Promise<string | null> {
   const row = await fetchMaybe(
     service
@@ -276,11 +235,7 @@ const quarantineJoinSchema = gameRowSchema.extend({
   profile: z.object({ display_name: z.string().nullable() }).nullable(),
 });
 
-/**
- * The admin review queue: every quarantined game with its owner's display name,
- * oldest first (first-in-first-reviewed). MUST be called with the service
- * client — RLS would otherwise hide other users' rows.
- */
+// Use the service role to include quarantined games across all users.
 export async function getQuarantineQueue(service: Db): Promise<AdminGameRow[]> {
   const rows = await fetchList(
     service
@@ -292,61 +247,8 @@ export async function getQuarantineQueue(service: Db): Promise<AdminGameRow[]> {
     quarantineJoinSchema,
     'getQuarantineQueue',
   );
-  return rows.map(({ profile, ...game }): AdminGameRow => {
-    return adminGameRowSchema.parse({ ...game, display_name: profile?.display_name ?? null });
-  });
-}
-
-/** Bounded, oldest-first foundation for an admin review queue API. */
-export async function getQuarantineQueuePage(
-  service: Db,
-  request: PageRequest = {},
-): Promise<Page<AdminGameRow>> {
-  const { offset, limit } = pageBounds(request);
-  const rows = await fetchList(
-    service
-      .from('games')
-      .select('*, profile:profiles(display_name)')
-      .eq('status', 'quarantined')
-      .order('received_at', { ascending: true })
-      .range(offset, offset + limit),
-    quarantineJoinSchema,
-    'getQuarantineQueuePage',
-  );
-  const items = rows.slice(0, limit).map(({ profile, ...game }): AdminGameRow => {
-    return adminGameRowSchema.parse({ ...game, display_name: profile?.display_name ?? null });
-  });
-  return { items, nextOffset: rows.length > limit ? offset + limit : null };
-}
-
-const boardStatsRowSchema = z.object({
-  user_id: z.string(),
-  university_slug: z.string().nullable(),
-  games_counted: z.number().int().nonnegative(),
-});
-
-/** Aggregate figures for the masthead stat rail. */
-export interface BoardStats {
-  readonly players: number;
-  readonly universities: number;
-  readonly gamesValidated: number;
-}
-
-/**
- * Masthead statistics, derived entirely from the public leaderboard view
- * (players with a ranked entry, universities represented, accepted games
- * counted across all boards). One small read; cached with the pages.
- */
-export async function getBoardStats(client: Db): Promise<BoardStats> {
-  const rows = await fetchList(
-    client.from('leaderboard_entries').select('user_id, university_slug, games_counted'),
-    boardStatsRowSchema,
-    'getBoardStats',
-  );
-  const players = new Set(rows.map((row) => row.user_id)).size;
-  const universities = new Set(
-    rows.flatMap((row) => (row.university_slug === null ? [] : [row.university_slug])),
-  ).size;
-  const gamesValidated = rows.reduce((sum, row) => sum + row.games_counted, 0);
-  return { players, universities, gamesValidated };
+  return rows.map(({ profile, ...game }) => ({
+    ...game,
+    display_name: profile?.display_name ?? null,
+  }));
 }

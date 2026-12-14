@@ -21,7 +21,7 @@ export interface ProblemParseError {
  * captured loosely (any single non-space character) so unknown symbols fail
  * at the alias lookup below rather than silently not matching.
  */
-const PROBLEM_PATTERN = /^\s*(\d+)\s*(\S)\s*(\d+)\s*=?\s*$/u;
+const PROBLEM_PATTERN = /^\s*(-?\d+)\s*(\S)\s*(-?\d+)\s*=?\s*$/u;
 
 /** Maps every glyph Zetamac may render to a canonical operator. */
 const OPERATOR_ALIASES: Readonly<Record<string, Operator>> = {
@@ -53,7 +53,12 @@ export function parseProblem(text: string): Result<Problem, ProblemParseError> {
   if (op === undefined) {
     return err({ reason: 'malformed', text });
   }
-  return ok({ left: Number(leftRaw), op, right: Number(rightRaw) });
+  const left = Number(leftRaw);
+  const right = Number(rightRaw);
+  if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right)) {
+    return err({ reason: 'malformed', text });
+  }
+  return ok({ left, op, right });
 }
 
 /** The unique correct answer to a problem. Division on Zetamac is always exact. */

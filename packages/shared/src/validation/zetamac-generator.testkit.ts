@@ -1,20 +1,7 @@
-/**
- * Test-only faithful port of Zetamac's problem generator, transcribed from
- * `apps/extension/test/fixtures/zetamac-app.js` (a captured copy of the real
- * game script). It exists so the statistical conformity rules in
- * `problems.ts` can be property-tested against genuine generator output:
- * legitimate play must never trip them.
- *
- * This file is deliberately excluded from coverage (see `vitest.config.ts`) —
- * it is a test fixture, not shipped code, and is never imported by `index.ts`.
- *
- * Determinism: the real generator uses `Math.random()`; here we inject a
- * seeded `mulberry32` PRNG so every simulated game is reproducible.
- */
-
-import type { Operator } from '../problems';
+// Seeded model of the operation and operand draws used by arithmetic.zetamac.com.
+import { parseProblem, solve, type Operator } from '../problems';
+import { ZETAMAC_DEFAULT_SETTINGS } from '../zetamac';
 import type { GameEvent, GameRecord, ZetamacSettings } from '../schemas';
-import { recomputeScore, type RecomputedScore } from '../score';
 
 /** A seeded 32-bit PRNG (mulberry32); returns floats in [0, 1). */
 export function mulberry32(seed: number): () => number {
@@ -28,12 +15,10 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-/** Fixture L1–3: `rand(n) = floor(random * n)`, a uniform integer in [0, n). */
 function rand(rng: () => number, n: number): number {
   return Math.floor(rng() * n);
 }
 
-/** Fixture L14–18: `randGen(min, max)` draws a uniform integer in [min, max]. */
 function randInt(rng: () => number, range: { min: number; max: number }): number {
   return range.min + rand(rng, range.max - range.min + 1);
 }
@@ -45,14 +30,12 @@ export interface GeneratedProblem {
   readonly op: Operator;
 }
 
-/** Fixture L24–32: addition draws left ∈ add_left, right ∈ add_right. */
 function pgAdd(settings: ZetamacSettings, rng: () => number): GeneratedProblem {
   const left = randInt(rng, settings.addLeft);
   const right = randInt(rng, settings.addRight);
   return { pretty: `${String(left)} + ${String(right)}`, answer: left + right, op: '+' };
 }
 
-/** Fixture L33–43: subtraction is the reverse of addition (uses the add ranges). */
 function pgSub(settings: ZetamacSettings, rng: () => number): GeneratedProblem {
   const first = randInt(rng, settings.addLeft);
   const second = randInt(rng, settings.addRight);
@@ -61,18 +44,12 @@ function pgSub(settings: ZetamacSettings, rng: () => number): GeneratedProblem {
   return { pretty: `${String(left)} – ${String(right)}`, answer: second, op: '-' };
 }
 
-/** Fixture L44–52: multiplication draws left ∈ mul_left, right ∈ mul_right. */
 function pgMul(settings: ZetamacSettings, rng: () => number): GeneratedProblem {
   const left = randInt(rng, settings.mulLeft);
   const right = randInt(rng, settings.mulRight);
   return { pretty: `${String(left)} × ${String(right)}`, answer: left * right, op: '*' };
 }
 
-/**
- * Fixture L53–65: division is the reverse of multiplication. When the drawn
- * divisor `first` is 0, the generator returns `null` and `problemGen` re-rolls
- * (L79–85); we mirror that by returning `null` here.
- */
 function pgDiv(settings: ZetamacSettings, rng: () => number): GeneratedProblem | null {
   const first = randInt(rng, settings.mulLeft);
   const second = randInt(rng, settings.mulRight);
@@ -84,30 +61,28 @@ function pgDiv(settings: ZetamacSettings, rng: () => number): GeneratedProblem |
 
 type Generator = (settings: ZetamacSettings, rng: () => number) => GeneratedProblem | null;
 
-/** Fixture L66–78: only enabled operations join the `pgs` pool. */
 function enabledGenerators(settings: ZetamacSettings): readonly Generator[] {
   const pgs: Generator[] = [];
   if (settings.addEnabled) pgs.push(pgAdd);
   if (settings.subEnabled) pgs.push(pgSub);
   if (settings.mulEnabled) pgs.push(pgMul);
-  if (settings.divEnabled) pgs.push(pgDiv);
+  if (settings.divEnabled && (settings.mulLeft.min !== 0 || settings.mulLeft.max !== 0))
+    pgs.push(pgDiv);
   return pgs;
 }
 
-/**
- * Fixture L79–85 (`problemGen`): pick a uniformly random enabled generator,
- * re-rolling while it returns `null` (the div-by-zero retry).
- */
 export function nextProblem(
   settings: ZetamacSettings,
   rng: () => number,
   pgs: readonly Generator[] = enabledGenerators(settings),
 ): GeneratedProblem {
-  for (;;) {
+  if (pgs.length === 0) throw new RangeError('No playable operations');
+  for (let attempt = 0; attempt < 100; attempt++) {
     const gen = pgs[rand(rng, pgs.length)];
     const problem = gen === undefined ? null : gen(settings, rng);
     if (problem !== null) return problem;
   }
+  throw new Error('The generator repeatedly drew a zero divisor');
 }
 
 /** Options for {@link simulateGame}. */
@@ -122,14 +97,13 @@ export interface SimulateOptions {
  * Build a full {@link GameRecord} of legitimate play: `count` generator-drawn
  * problems, each solved at a human, jittered pace and typed digit-by-digit
  * (no entry bursts), with monotonically increasing timestamps that finish
- * inside the duration window. Returned alongside the {@link RecomputedScore}
- * that `recomputeScore` derives from the synthesized events.
+ * inside the duration window.
  */
 export function simulateGame(
   settings: ZetamacSettings,
   rng: () => number,
   options: SimulateOptions,
-): { record: GameRecord; recomputed: RecomputedScore } {
+): GameRecord {
   const { count, durationSeconds } = options;
   const windowMs = durationSeconds * 1000;
   // Average slice per problem, held below the window with headroom so jitter
@@ -138,8 +112,9 @@ export function simulateGame(
   const events: GameEvent[] = [];
   let at = 0;
 
+  const generators = enabledGenerators(settings);
   for (let i = 0; i < count; i += 1) {
-    const problem = nextProblem(settings, rng);
+    const problem = nextProblem(settings, rng, generators);
     events.push({ kind: 'problem', at, text: problem.pretty });
 
     const digits = String(problem.answer);
@@ -158,7 +133,7 @@ export function simulateGame(
     at += 120 + Math.floor(rng() * 260);
   }
 
-  const record: GameRecord = {
+  return {
     id: '5f0f1f7a-3c1e-4b2f-9d4a-8a4a0f9b2c3d',
     startedAtMs: 1_750_000_000_000,
     playedMs: windowMs,
@@ -166,5 +141,44 @@ export function simulateGame(
     events,
     claimedScore: count,
   };
-  return { record, recomputed: recomputeScore(events) };
+}
+
+// Use varied intervals so tests of the arithmetic rules do not trigger timing flags.
+export function recordFromTexts(
+  texts: readonly string[],
+  settings: ZetamacSettings = ZETAMAC_DEFAULT_SETTINGS,
+): GameRecord {
+  const events: GameEvent[] = [];
+  let at = 0;
+  texts.forEach((text, index) => {
+    events.push({ kind: 'problem', at, text });
+    const parsed = parseProblem(text);
+    const answer = parsed.ok ? solve(parsed.value) : 0;
+    at += 700 + ((index * 137) % 500); // varied think time, always > floor
+    let typed = '';
+    for (const digit of String(answer)) {
+      typed += digit;
+      events.push({ kind: 'input', at, value: typed });
+      at += 150 + ((index * 53) % 160); // varied inter-key cadence
+    }
+    events.push({ kind: 'accepted', at, answer });
+    at += 300 + ((index * 91) % 200);
+  });
+  return {
+    id: '5f0f1f7a-3c1e-4b2f-9d4a-8a4a0f9b2c3d',
+    startedAtMs: 1_750_000_000_000,
+    playedMs: settings.durationSeconds * 1000,
+    settings,
+    events,
+    claimedScore: texts.length,
+  };
+}
+
+export function easyOperandTexts(): string[] {
+  const texts: string[] = [];
+  for (let k = 2; k <= 16; k += 1) texts.push(`2 + ${String(k)}`);
+  for (let k = 4; k <= 18; k += 1) texts.push(`${String(k)} – 2`);
+  for (let k = 2; k <= 16; k += 1) texts.push(`2 × ${String(k)}`);
+  for (let k = 2; k <= 16; k += 1) texts.push(`${String(2 * k)} ÷ 2`);
+  return texts;
 }

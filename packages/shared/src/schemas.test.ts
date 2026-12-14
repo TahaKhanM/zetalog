@@ -49,9 +49,9 @@ describe('gameEventSchema', () => {
     expect(gameEventSchema.safeParse({ kind: 'input', at: -1, value: '4' }).success).toBe(false);
   });
 
-  it('rejects an input value longer than 12 characters', () => {
+  it('rejects an input value longer than 14 characters', () => {
     expect(
-      gameEventSchema.safeParse({ kind: 'input', at: 1, value: '1234567890123' }).success,
+      gameEventSchema.safeParse({ kind: 'input', at: 1, value: '123456789012345' }).success,
     ).toBe(false);
   });
 });

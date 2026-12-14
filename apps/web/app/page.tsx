@@ -1,19 +1,16 @@
+import type { Metadata } from 'next';
+
 import { parseDuration } from '@/lib/leaderboard';
 import { getCachedLeaderboard, getCachedUniversityOptions } from '@/lib/public-board';
 
 import { LeaderboardView } from './_components/LeaderboardView';
 
-/**
- * Cacheable public render, revalidated every 30s. The board reads NO
- * cookies — the viewer's own-row highlight is applied client-side after
- * hydration (see ViewerRowHighlight) — so this stays a shared, identity-free
- * server render and signed-out visitors cost zero auth work.
- */
+// The board queries share a 30-second cache. Viewer data stays on the client.
 export const revalidate = 30;
+export const metadata: Metadata = { alternates: { canonical: '/' } };
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
-/** `/` — the global leaderboard. Reads via the anon (public) client. */
 export default async function HomePage({
   searchParams,
 }: {
@@ -32,7 +29,6 @@ export default async function HomePage({
       duration={duration}
       uniOptions={uniOptions}
       currentSlug={null}
-      showBadges
     />
   );
 }

@@ -1,22 +1,14 @@
 import type { GameRecord } from '../schemas';
 import type { RecomputedScore } from '../score';
 
-/** Recorder jitter allowance beyond the configured duration. */
 export const DURATION_TOLERANCE_MS = 2000;
 
-/** A structural integrity problem found in a submitted record. */
 export interface ConsistencyViolation {
   readonly rule:
     'non-monotonic-timestamps' | 'exceeds-duration' | 'claimed-score-mismatch' | 'event-anomalies';
   readonly detail: string;
 }
 
-/**
- * Structural integrity checks over a submitted record. Timestamp and
- * duration violations indicate a fabricated stream and reject outright;
- * a claimed-score mismatch merely records that the page disagreed — the
- * recomputed score is authoritative either way.
- */
 export function checkConsistency(
   record: GameRecord,
   recomputed: RecomputedScore,
@@ -36,7 +28,8 @@ export function checkConsistency(
     violations.push({ rule: 'non-monotonic-timestamps', detail: 'event timestamps decrease' });
   }
 
-  const limitMs = record.settings.durationSeconds * 1000 + DURATION_TOLERANCE_MS;
+  const limitMs =
+    Math.min(record.playedMs, record.settings.durationSeconds * 1000) + DURATION_TOLERANCE_MS;
   const lastEvent = record.events.at(-1);
   if (lastEvent !== undefined && lastEvent.at > limitMs) {
     violations.push({

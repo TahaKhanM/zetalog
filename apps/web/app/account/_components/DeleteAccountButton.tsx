@@ -21,6 +21,7 @@ export function DeleteAccountButton(): React.JSX.Element {
         body: JSON.stringify({ confirmation: value }),
       });
       if (!response.ok) {
+        setBusy(false);
         setError(
           response.status === 400
             ? 'Type DELETE exactly to confirm account deletion.'
@@ -28,19 +29,19 @@ export function DeleteAccountButton(): React.JSX.Element {
         );
         return;
       }
-      // Clear browser-held auth material as well as deleting the server account.
-      // The deletion already succeeded, so a network failure during local cleanup
-      // must not turn a successful destructive action into an apparent failure.
-      try {
-        await createClient().auth.signOut();
-      } finally {
-        window.location.assign('/');
-      }
     } catch {
       setError('Network error while deleting your account. Please try again.');
-    } finally {
       setBusy(false);
+      return;
     }
+
+    // Deletion has committed, so a failed local sign-out must not invite a retry.
+    try {
+      await createClient().auth.signOut({ scope: 'local' });
+    } catch {
+      // The deleted account is already inaccessible.
+    }
+    window.location.replace('/');
   }
 
   if (!confirming) {

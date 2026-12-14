@@ -3,12 +3,7 @@ import { z } from 'zod';
 import type { IdentifierMatch } from './auth-modes';
 import type { Db } from './supabase/database';
 
-/**
- * Service-role wiring for `public.auth_identifier_lookup` (the alias-login migration):
- * resolve a sign-in identifier — primary email or VERIFIED uni alias — to its
- * account. The SQL function is the single audited reader of `auth.users`; this
- * module just calls it and zod-validates the boundary.
- */
+export const emailAddress = z.string().trim().pipe(z.email().max(254).toLowerCase());
 
 const rpcRowSchema = z.object({
   user_id: z.uuid(),
@@ -32,10 +27,7 @@ export function matchFromRpcRows(rows: unknown): IdentifierMatch | null {
   };
 }
 
-/**
- * An identifier resolver over a service-role client (client roles cannot
- * execute the function). Suitable for injection into the route cores.
- */
+// Only the service role may resolve primary and verified alias addresses.
 export function createIdentifierResolver(
   service: Db,
 ): (identifier: string) => Promise<IdentifierMatch | null> {

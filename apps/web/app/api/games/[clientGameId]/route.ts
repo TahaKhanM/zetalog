@@ -8,19 +8,16 @@ import { CORS_HEADERS, handleGameDelete, handleGameRestore } from './handler';
 
 export const dynamic = 'force-dynamic';
 
-/**
- * CORS preflight for the extension's background DELETE (no host_permissions ⇒
- * the browser preflights the cross-origin request).
- */
+async function authenticate(request: Request, service: ReturnType<typeof createServiceClient>) {
+  const token = readBearerToken(request);
+  if (token !== null) return userIdFromApiBearer(service, token);
+  return userIdFromCookies(await createClient());
+}
+
 export function OPTIONS(): Response {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
 
-/**
- * `DELETE /api/games/[clientGameId]` — remove one of the user's own games.
- * Accepts either the session cookie (website) or a bearer token (extension).
- * Core logic lives in {@link handleGameDelete}.
- */
 export async function DELETE(
   request: Request,
   context: { params: Promise<{ clientGameId: string }> },
@@ -28,11 +25,7 @@ export async function DELETE(
   const { clientGameId } = await context.params;
   const service = createServiceClient();
   return handleGameDelete(request, clientGameId, {
-    authenticate: async (req) => {
-      const token = readBearerToken(req);
-      if (token !== null) return userIdFromApiBearer(service, token);
-      return userIdFromCookies(await createClient());
-    },
+    authenticate: (req) => authenticate(req, service),
     removeGame: async (userId, gameId) => {
       const { data, error } = await service.rpc('remove_owned_game', {
         p_user_id: userId,
@@ -44,7 +37,6 @@ export async function DELETE(
   });
 }
 
-/** Restore a previously removed owned game to its recorded moderation state. */
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ clientGameId: string }> },
@@ -52,27 +44,26 @@ export async function PATCH(
   const { clientGameId } = await context.params;
   const service = createServiceClient();
   return handleGameRestore(request, clientGameId, {
-    authenticate: async (req) => {
-      const token = readBearerToken(req);
-      if (token !== null) return userIdFromApiBearer(service, token);
-      return userIdFromCookies(await createClient());
-    },
+    authenticate: (req) => authenticate(req, service),
     restoreGame: async (userId, gameId) => {
       const { data, error } = await service.rpc('restore_owned_game', {
         p_user_id: userId,
         p_client_game_id: gameId,
       });
       if (error !== null) throw new Error(`restoreGame: ${error.message}`);
-      if (data !== true) return null;
+      // A retry after a lost response finds an already restored game.
+      // Read the owned row on both paths to return the same score and verdict.
       const restored = await service
         .from('games')
         .select('status, server_score')
         .eq('user_id', userId)
         .eq('client_game_id', gameId)
-        .single();
+        .maybeSingle();
       if (restored.error !== null) throw new Error(`restoreGame(read): ${restored.error.message}`);
       const row = restored.data;
+      if (row === null) return null;
       const outcome = row.status;
+      if (data !== true && outcome !== 'accepted' && outcome !== 'quarantined') return null;
       if (
         outcome !== 'accepted' &&
         outcome !== 'quarantined' &&

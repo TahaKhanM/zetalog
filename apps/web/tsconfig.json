@@ -3,16 +3,12 @@
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "moduleResolution": "bundler",
     "jsx": "preserve",
     "jsxImportSource": "react",
     "allowJs": true,
     "incremental": true,
-    "isolatedModules": true,
     "resolveJsonModule": true,
     "verbatimModuleSyntax": false,
-    "noEmit": true,
     "plugins": [{ "name": "next" }],
     "paths": { "@/*": ["./*"] }
   },

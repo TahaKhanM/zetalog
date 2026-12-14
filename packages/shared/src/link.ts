@@ -34,7 +34,7 @@ export const LINK_FAILURE_MESSAGES: Readonly<Record<LinkFailure, string>> = {
     'Chrome returned an invalid sign-in response. Update the extension and try again.',
   'exchange-failed': 'Secure sign-in expired or could not be completed. Try again.',
   internal:
-    'The extension could not finish linking. Restart Chrome and try again; your scores are safe.',
+    'The extension could not finish linking. Restart Chrome and try again. Your scores are safe.',
 };
 
 /** Treat an unrecognised page/background value as the safe internal failure. */

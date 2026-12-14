@@ -11,12 +11,7 @@ export interface SessionResult {
   readonly userId: string | null;
 }
 
-/**
- * Refresh the Supabase session for an incoming request and report who is
- * signed in. Rotated tokens are written onto the returned response's cookies.
- * The proxy calls `auth.getUser()` (not `getSession()`) so the token is
- * verified against the auth server, not just decoded.
- */
+// Verify the session with the auth server and return any rotated cookies.
 export async function updateSession(request: NextRequest): Promise<SessionResult> {
   let response = NextResponse.next({ request });
   const env = clientEnv();

@@ -1,11 +1,12 @@
 import { z } from 'zod';
 
-/** Monotonic per-game timestamp in milliseconds (from `performance.now()`), never negative. */
 export const MAX_GAME_DURATION_SECONDS = 3600;
 export const MAX_GAME_EVENTS = 20_000;
 export const MAX_PROBLEM_TEXT_LENGTH = 128;
 export const MAX_PLAYED_MS = (MAX_GAME_DURATION_SECONDS + 60) * 1000;
 export const MAX_OPERAND_ABS = 1_000_000;
+// Signed multiplication can produce -1,000,000,000,000 under custom settings.
+export const MAX_INPUT_LENGTH = String(-(MAX_OPERAND_ABS ** 2)).length;
 
 const timestampMs = z.number().nonnegative().max(MAX_PLAYED_MS);
 
@@ -45,7 +46,7 @@ export const gameEventSchema = z.discriminatedUnion('kind', [
     at: timestampMs,
     text: z.string().min(1).max(MAX_PROBLEM_TEXT_LENGTH),
   }),
-  z.object({ kind: z.literal('input'), at: timestampMs, value: z.string().max(12) }),
+  z.object({ kind: z.literal('input'), at: timestampMs, value: z.string().max(MAX_INPUT_LENGTH) }),
   z.object({ kind: z.literal('accepted'), at: timestampMs, answer: z.number().int() }),
 ]);
 
@@ -70,12 +71,8 @@ export const gameRecordSchema = z.object({
   evidence: gameEvidenceSchema.optional(),
 });
 
-/** An inclusive min/max operand bound, inferred from operandRangeSchema. */
 export type OperandRange = z.infer<typeof operandRangeSchema>;
-/** A full Zetamac configuration, inferred from zetamacSettingsSchema. */
 export type ZetamacSettings = z.infer<typeof zetamacSettingsSchema>;
-/** One recorder observation, inferred from gameEventSchema. */
 export type GameEvent = z.infer<typeof gameEventSchema>;
-/** A complete recorded game, inferred from gameRecordSchema. */
 export type GameRecord = z.infer<typeof gameRecordSchema>;
 export type GameEvidence = z.infer<typeof gameEvidenceSchema>;

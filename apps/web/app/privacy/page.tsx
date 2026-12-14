@@ -1,17 +1,13 @@
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
+  alternates: { canonical: '/privacy' },
   title: 'Privacy policy',
   description: 'What data the ZetaLog extension handles and how.',
 };
 
 export const dynamic = 'force-static';
 
-/**
- * `/privacy`: the public privacy policy. Required as a live URL for the
- * Chrome Web Store listing because the extension transmits game results when an
- * account is linked. Kept in sync with docs/store/privacy-policy.md.
- */
 export default function PrivacyPage(): React.JSX.Element {
   return (
     <article className="prose board-enter">

@@ -1,15 +1,6 @@
 #!/usr/bin/env node
 
-/**
- * Deterministic, offline release gate for the Chrome Web Store ZIP.
- *
- * Node has no built-in ZIP reader. This script deliberately invokes the
- * platform's standard `unzip` binary without a shell, rather than adding a
- * package that would itself become part of the release toolchain.
- *
- * Usage:
- *   node scripts/inspect-extension-zip.mjs path/to/zetalogextension-1.0.1-chrome.zip
- */
+// Inspect the Chrome archive offline with the system unzip utility.
 
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
@@ -19,7 +10,9 @@ import { spawnSync } from 'node:child_process';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
-export const RELEASE_VERSION = '1.0.1';
+import extension from '../apps/extension/package.json' with { type: 'json' };
+
+export const RELEASE_VERSION = extension.version;
 
 const MAX_ARCHIVE_BYTES = 5 * 1024 * 1024;
 const MAX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024;
@@ -115,7 +108,6 @@ function isExactSet(actual, expected) {
   );
 }
 
-/** Exported for the focused Node test and for future release tooling. */
 export function validateManifest(manifest, entries) {
   const errors = [];
 
@@ -155,7 +147,10 @@ export function validateManifest(manifest, entries) {
     errors.push('externally_connectable must not be declared');
   }
 
-  const matches = (manifest.content_scripts ?? []).flatMap((script) => script.matches ?? []).sort();
+  const scripts = Array.isArray(manifest.content_scripts) ? manifest.content_scripts : [];
+  const matches = scripts
+    .flatMap((script) => (Array.isArray(script?.matches) ? script.matches : []))
+    .sort();
   if (!isExactSet(matches, EXPECTED_CONTENT_SCRIPT_MATCHES)) {
     errors.push(`unexpected content-script matches: ${matches.join(', ') || '(none)'}`);
   }
@@ -177,8 +172,8 @@ export function validateManifest(manifest, entries) {
     }
   }
 
-  for (const script of manifest.content_scripts ?? []) {
-    if (!Array.isArray(script.js) || script.js.length === 0) {
+  for (const script of scripts) {
+    if (!Array.isArray(script?.js) || script.js.length === 0) {
       errors.push('each content script needs at least one JavaScript entry');
       continue;
     }
@@ -190,7 +185,6 @@ export function validateManifest(manifest, entries) {
   return errors;
 }
 
-/** Exported for focused tests; it intentionally scans only text assets. */
 export function textViolations(entry, text) {
   const violations = [];
   if (DEVELOPMENT_TEXT.test(text)) violations.push(`${entry}: development URL or runtime marker`);
@@ -214,11 +208,10 @@ export function inspectExtensionZip(inputPath) {
   const stat = statSync(zipPath);
   if (!stat.isFile()) return { errors: [`not a regular file: ${zipPath}`] };
   if (stat.size > MAX_ARCHIVE_BYTES) {
-    errors.push(`archive is ${String(stat.size)} bytes; limit is ${String(MAX_ARCHIVE_BYTES)}`);
+    return { errors: [`archive is ${stat.size} bytes, limit is ${MAX_ARCHIVE_BYTES}`], zipPath };
   }
 
   try {
-    command('unzip', ['-tqq', zipPath]);
     const entries = fileEntries(zipPath);
     const entriesSet = new Set(entries);
     const sizes = archiveSize(zipPath);
@@ -239,6 +232,8 @@ export function inspectExtensionZip(inputPath) {
       if (FORBIDDEN_PATH.test(entry)) errors.push(`forbidden development/source entry: ${entry}`);
     }
 
+    if (errors.length) return { errors, zipPath };
+    command('unzip', ['-tqq', zipPath]);
     let manifest;
     try {
       manifest = JSON.parse(archiveEntry(zipPath, 'manifest.json').toString('utf8'));
@@ -249,14 +244,14 @@ export function inspectExtensionZip(inputPath) {
     }
     if (manifest !== undefined) errors.push(...validateManifest(manifest, entriesSet));
 
-    for (const icon of expectedIconEntries()) {
+    for (const size of REQUIRED_ICON_SIZES) {
+      const icon = `icon-${size}.png`;
       if (!entriesSet.has(icon)) continue;
       const bytes = archiveEntry(zipPath, icon);
-      if (
-        bytes.length < PNG_SIGNATURE.length ||
-        !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
-      ) {
+      if (bytes.length < 24 || !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
         errors.push(`${icon} is not a PNG file`);
+      } else if (bytes.readUInt32BE(16) !== size || bytes.readUInt32BE(20) !== size) {
+        errors.push(`${icon} must measure ${size} × ${size} pixels`);
       }
     }
 

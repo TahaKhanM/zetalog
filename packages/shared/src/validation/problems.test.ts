@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseProblem, solve } from '../problems';
 import type { GameEvent, GameRecord, ZetamacSettings } from '../schemas';
 import { recomputeScore, type RecomputedScore } from '../score';
 import { ZETAMAC_DEFAULT_SETTINGS } from '../zetamac';
@@ -12,55 +11,25 @@ import {
   MIX_MIN_PROBLEMS,
   type ProblemConformity,
 } from './problems';
-import { mulberry32, simulateGame } from './zetamac-generator.testkit';
+import {
+  mulberry32,
+  simulateGame,
+  recordFromTexts,
+  easyOperandTexts,
+} from './zetamac-generator.testkit';
 
-/**
- * Build a faithful recorder stream from a list of displayed problem texts:
- * each becomes a `problem` event, the true answer typed in one `input`, then
- * an `accepted`. Timings are monotonic and human-plausible so only the
- * problem-conformity rules are exercised.
- */
 function gameFrom(
   texts: readonly string[],
   settings: ZetamacSettings = ZETAMAC_DEFAULT_SETTINGS,
 ): { record: GameRecord; recomputed: RecomputedScore } {
-  const events: GameEvent[] = [];
-  let at = 0;
-  for (const text of texts) {
-    events.push({ kind: 'problem', at, text });
-    at += 800;
-    const parsed = parseProblem(text);
-    const answer = parsed.ok ? solve(parsed.value) : 0;
-    events.push({ kind: 'input', at, value: String(answer) });
-    at += 200;
-    events.push({ kind: 'accepted', at, answer });
-    at += 700;
-  }
-  const record: GameRecord = {
-    id: '5f0f1f7a-3c1e-4b2f-9d4a-8a4a0f9b2c3d',
-    startedAtMs: 1_750_000_000_000,
-    playedMs: 120_000,
-    settings,
-    events,
-    claimedScore: texts.length,
-  };
-  return { record, recomputed: recomputeScore(events) };
+  const record = recordFromTexts(texts, settings);
+  return { record, recomputed: recomputeScore(record.events) };
 }
 
 function judgeTexts(texts: readonly string[], settings?: ZetamacSettings): ProblemConformity {
   const { record, recomputed } = gameFrom(texts, settings);
   return checkProblems(record, recomputed);
 }
-
-const P = (problem: {
-  left: number;
-  op: string;
-  right: number;
-}): Parameters<typeof producibleUnderSettings>[0] => ({
-  left: problem.left,
-  op: problem.op as '+' | '-' | '*' | '/',
-  right: problem.right,
-});
 
 /** `n` distinct, producible problems for one operation (all within default ranges). */
 function opTexts(op: '+' | '-' | '*' | '/', n: number): string[] {
@@ -92,107 +61,37 @@ function flagRules(result: ProblemConformity): string[] {
   return result.flags.map((flag) => flag.rule);
 }
 
-/**
- * The reviewer's bypass fixture: 60 distinct, in-range problems with a
- * perfectly uniform op mix, but every operand pinned to the easy (low) end of
- * its range — "2 + k", "k − 2", "2 × k", "2k ÷ 2" with small k.
- */
-function easyOperandTexts(): string[] {
-  const texts: string[] = [];
-  for (let k = 2; k <= 16; k += 1) texts.push(`2 + ${String(k)}`);
-  for (let k = 4; k <= 18; k += 1) texts.push(`${String(k)} – 2`);
-  for (let k = 2; k <= 16; k += 1) texts.push(`2 × ${String(k)}`);
-  for (let k = 2; k <= 16; k += 1) texts.push(`${String(2 * k)} ÷ 2`);
-  return texts;
-}
-
-describe('producibleUnderSettings — range conformity', () => {
-  const s = ZETAMAC_DEFAULT_SETTINGS;
-
-  it('accepts an addition within both operand ranges', () => {
-    expect(producibleUnderSettings(P({ left: 34, op: '+', right: 66 }), s)).toBe(true);
-    expect(producibleUnderSettings(P({ left: 2, op: '+', right: 100 }), s)).toBe(true);
+describe('producibleUnderSettings', () => {
+  const settings = ZETAMAC_DEFAULT_SETTINGS;
+  it.each([
+    ['+', 34, 66, true],
+    ['+', 2, 100, true],
+    ['+', 1, 5, false],
+    ['+', 5, 101, false],
+    ['-', 91, 4, true],
+    ['-', 4, 3, false],
+    ['-', 2, 2, false],
+    ['-', 200, 101, false],
+    ['*', 12, 100, true],
+    ['*', 2, 2, true],
+    ['*', 13, 5, false],
+    ['*', 50, 50, false],
+    ['/', 96, 12, true],
+    ['/', 2, 2, false],
+    ['/', 7, 2, false],
+    ['/', 26, 13, false],
+    ['/', 0, 0, false],
+  ] as const)('checks %s with operands %d and %d', (op, left, right, allowed) => {
+    expect(producibleUnderSettings({ op, left, right }, settings)).toBe(allowed);
   });
 
-  it('rejects an addition with an operand outside the range', () => {
-    expect(producibleUnderSettings(P({ left: 1, op: '+', right: 5 }), s)).toBe(false);
-    expect(producibleUnderSettings(P({ left: 5, op: '+', right: 101 }), s)).toBe(false);
-  });
-
-  it('rejects addition when the add operation is disabled', () => {
-    expect(
-      producibleUnderSettings(P({ left: 3, op: '+', right: 4 }), { ...s, addEnabled: false }),
-    ).toBe(false);
-  });
-
-  it('accepts a subtraction that is the reverse of a producible addition', () => {
-    // 91 - 4: right = first = 4 in addLeft, left-right = 87 = second in addRight.
-    expect(producibleUnderSettings(P({ left: 91, op: '-', right: 4 }), s)).toBe(true);
-  });
-
-  it('rejects a subtraction whose answer is below the addRight floor', () => {
-    // 4 - 3 has answer 1, but addRight.min is 2 → impossible.
-    expect(producibleUnderSettings(P({ left: 4, op: '-', right: 3 }), s)).toBe(false);
-    // 2 - 2 has answer 0 → impossible.
-    expect(producibleUnderSettings(P({ left: 2, op: '-', right: 2 }), s)).toBe(false);
-  });
-
-  it('rejects a subtraction whose subtrahend is outside addLeft', () => {
-    // right = 101 exceeds addLeft.max = 100.
-    expect(producibleUnderSettings(P({ left: 200, op: '-', right: 101 }), s)).toBe(false);
-  });
-
-  it('rejects subtraction when the sub operation is disabled', () => {
-    expect(
-      producibleUnderSettings(P({ left: 91, op: '-', right: 4 }), { ...s, subEnabled: false }),
-    ).toBe(false);
-  });
-
-  it('accepts a multiplication within both factor ranges', () => {
-    expect(producibleUnderSettings(P({ left: 12, op: '*', right: 100 }), s)).toBe(true);
-    expect(producibleUnderSettings(P({ left: 2, op: '*', right: 2 }), s)).toBe(true);
-  });
-
-  it('rejects a multiplication whose left factor exceeds mulLeft.max', () => {
-    // Default mulLeft is [2,12]; a legit product never shows left > 12.
-    expect(producibleUnderSettings(P({ left: 13, op: '*', right: 5 }), s)).toBe(false);
-    expect(producibleUnderSettings(P({ left: 50, op: '*', right: 50 }), s)).toBe(false);
-  });
-
-  it('rejects multiplication when the mul operation is disabled', () => {
-    expect(
-      producibleUnderSettings(P({ left: 3, op: '*', right: 4 }), { ...s, mulEnabled: false }),
-    ).toBe(false);
-  });
-
-  it('accepts a division that is the reverse of a producible multiplication', () => {
-    // 96 / 12: right = first = 12 in mulLeft, quotient 8 = second in mulRight.
-    expect(producibleUnderSettings(P({ left: 96, op: '/', right: 12 }), s)).toBe(true);
-  });
-
-  it('rejects a division whose quotient is below the mulRight floor', () => {
-    // 2 / 2 has quotient 1, but mulRight.min is 2 → impossible.
-    expect(producibleUnderSettings(P({ left: 2, op: '/', right: 2 }), s)).toBe(false);
-  });
-
-  it('rejects a non-integer or non-divisible division', () => {
-    // 7 / 2 is not an integer quotient → impossible for Zetamac.
-    expect(producibleUnderSettings(P({ left: 7, op: '/', right: 2 }), s)).toBe(false);
-  });
-
-  it('rejects a division whose divisor exceeds mulLeft.max', () => {
-    // right = 13 exceeds mulLeft.max = 12.
-    expect(producibleUnderSettings(P({ left: 26, op: '/', right: 13 }), s)).toBe(false);
-  });
-
-  it('rejects a division by zero', () => {
-    expect(producibleUnderSettings(P({ left: 0, op: '/', right: 0 }), s)).toBe(false);
-  });
-
-  it('rejects division when the div operation is disabled', () => {
-    expect(
-      producibleUnderSettings(P({ left: 96, op: '/', right: 12 }), { ...s, divEnabled: false }),
-    ).toBe(false);
+  it.each([
+    ['+', 'addEnabled', 3, 4],
+    ['-', 'subEnabled', 91, 4],
+    ['*', 'mulEnabled', 3, 4],
+    ['/', 'divEnabled', 96, 12],
+  ] as const)('rejects a disabled %s', (op, key, left, right) => {
+    expect(producibleUnderSettings({ op, left, right }, { ...settings, [key]: false })).toBe(false);
   });
 });
 
@@ -215,38 +114,19 @@ describe('checkProblems — range conformity is a hard violation', () => {
   });
 
   it('ignores outcomes whose text cannot be parsed (handled upstream as anomalies)', () => {
-    const recomputed: RecomputedScore = {
-      score: 0,
-      outcomes: [
-        { text: 'not a problem', shownAt: 0, acceptedAt: 100, solveMs: 100, verified: false },
-      ],
-      anomalies: [],
-      inputIntervalsMs: [],
-      entryBursts: 0,
-    };
-    const record: GameRecord = {
-      id: '5f0f1f7a-3c1e-4b2f-9d4a-8a4a0f9b2c3d',
-      startedAtMs: 1_750_000_000_000,
-      playedMs: 120_000,
-      settings: ZETAMAC_DEFAULT_SETTINGS,
-      events: [],
-      claimedScore: 0,
-    };
+    const { record, recomputed } = gameFrom(['not a problem']);
+    expect(recomputed.anomalies[0]?.kind).toBe('unparseable-problem');
     expect(checkProblems(record, recomputed).violations).toEqual([]);
   });
 });
 
 describe('checkProblems — operation-mix plausibility', () => {
   it('flags a game where only one of four enabled operations ever appears', () => {
-    // 30 distinct additions with all four ops enabled: P(no sub/mul/div) is
-    // astronomically small, so the mix is implausible.
     const result = judgeTexts(opTexts('+', MIX_MIN_PROBLEMS));
     expect(flagRules(result)).toContain('operation-mix');
   });
 
   it('flags a long game missing one enabled operation entirely', () => {
-    // 100 problems across add/sub/mul with division enabled but never shown:
-    // at this sample size a completely absent op deviates beyond the bound.
     const texts = [...opTexts('+', 34), ...opTexts('-', 33), ...opTexts('*', 33)];
     const result = judgeTexts(texts);
     const flag = result.flags.find((f) => f.rule === 'operation-mix');
@@ -265,7 +145,6 @@ describe('checkProblems — operation-mix plausibility', () => {
   });
 
   it('does not flag a legitimate single-operation game (mul only)', () => {
-    // Only mul enabled ⇒ 100% mul is exactly the expected share, not a deviation.
     const mulOnly = {
       ...ZETAMAC_DEFAULT_SETTINGS,
       addEnabled: false,
@@ -277,8 +156,6 @@ describe('checkProblems — operation-mix plausibility', () => {
   });
 
   it('skips the mix test when the divisor range spans zero (generator re-rolls)', () => {
-    // mulLeft.min = 0 lets pg_div return null and re-roll, so the op draw is not
-    // exactly uniform; the mix rule conservatively abstains rather than false-flag.
     const zeroDivisor = {
       ...ZETAMAC_DEFAULT_SETTINGS,
       mulLeft: { min: 0, max: 5 },
@@ -291,7 +168,6 @@ describe('checkProblems — operation-mix plausibility', () => {
 describe('checkProblems — operand-marginal plausibility', () => {
   it('flags the all-easy attack: uniform mix, in range, every operand in the low half', () => {
     const result = judgeTexts(easyOperandTexts());
-    // No other rule sees anything wrong — this is the bypass being closed.
     expect(result.violations).toEqual([]);
     expect(flagRules(result)).not.toContain('operation-mix');
     expect(flagRules(result)).not.toContain('low-entropy');
@@ -334,8 +210,6 @@ describe('checkProblems — operand-marginal plausibility', () => {
       subEnabled: false,
       divEnabled: false,
     };
-    // 30 additions claimed as mul-only: the additions are nonconforming (hard
-    // violation) and contribute no observations to any enabled slot.
     const result = judgeTexts(opTexts('+', 30), mulOnly);
     expect(flagRules(result)).not.toContain('operand-marginal');
     expect(result.violations.map((v) => v.rule)).toContain('range-nonconforming');
@@ -357,8 +231,6 @@ describe('checkProblems — operand-marginal plausibility', () => {
   });
 
   it('skips a zero divisor rather than observing an infinite quotient', () => {
-    // One nonconforming "5 ÷ 0" among an otherwise balanced game: the quotient
-    // slot must skip it (no NaN/Infinity), while the range rule rejects it.
     const result = judgeTexts([...balancedTexts(8), '5 ÷ 0']);
     expect(result.violations.map((v) => v.rule)).toContain('range-nonconforming');
     for (const flag of result.flags) {
@@ -375,15 +247,11 @@ describe('checkProblems — repetition / entropy', () => {
   });
 
   it('flags "2 + 2" over a plausible 19-problem 30-second game', () => {
-    // Below the old gate of 20; the birthday bound self-regulates at small n
-    // (threshold 4 at n = 19 on the default space), so this must still flag.
     const result = judgeTexts(Array.from({ length: 19 }, () => '2 + 2'));
     expect(flagRules(result)).toContain('low-entropy');
   });
 
   it('abstains when the divisor range spans zero (generator re-rolls)', () => {
-    // Same abstention as the mix rule: a re-rolling divisor skews the draw
-    // probabilities that pMax assumes, so the rule abstains rather than guess.
     const zeroDivisor = {
       ...ZETAMAC_DEFAULT_SETTINGS,
       mulLeft: { min: 0, max: 5 },
@@ -396,8 +264,6 @@ describe('checkProblems — repetition / entropy', () => {
   });
 
   it('abstains on a degenerate zero-only divisor space instead of a NaN bound', () => {
-    // mulLeft {0,0} makes div's producible set empty (the real generator would
-    // re-roll forever): the space size is 0 and the naive bound NaN — abstain.
     const divOnly = {
       ...ZETAMAC_DEFAULT_SETTINGS,
       addEnabled: false,
@@ -413,9 +279,17 @@ describe('checkProblems — repetition / entropy', () => {
     expect(result.violations.map((v) => v.rule)).toContain('range-nonconforming');
   });
 
+  it('moves the default repetition threshold from three to four at n = 24', () => {
+    // C(23,3) / 4356² < 10⁻⁴ < C(24,3) / 4356².
+    const triple = ['2 + 2', '2 + 2', '2 + 2'];
+    expect(flagRules(judgeTexts([...triple, ...opTexts('+', 20)]))).toContain('low-entropy');
+    expect(flagRules(judgeTexts([...triple, ...opTexts('+', 21)]))).not.toContain('low-entropy');
+    expect(flagRules(judgeTexts([...triple, '2 + 2', ...opTexts('+', 20)]))).toContain(
+      'low-entropy',
+    );
+  });
+
   it('flags heavy repetition even when the operation mix is balanced', () => {
-    // Four distinct problems (one per op), each repeated 8×: balanced ops, but
-    // only four distinct values across 32 draws from a ~21,780-value space.
     const cycle = ['2 + 2', '6 – 4', '2 × 2', '4 ÷ 2'];
     const texts = Array.from({ length: 32 }, (_unused, i) => cycle[i % 4] ?? '');
     const result = judgeTexts(texts);
@@ -434,8 +308,6 @@ describe('checkProblems — repetition / entropy', () => {
   });
 
   it('does not flag a legitimate narrow mul-only game (small operand space)', () => {
-    // A 30s mul-only game with a narrow 2..12 × 2..12 space legitimately repeats
-    // some products; the birthday bound is computed against THAT small space.
     const narrowMul = {
       ...ZETAMAC_DEFAULT_SETTINGS,
       addEnabled: false,
@@ -445,11 +317,11 @@ describe('checkProblems — repetition / entropy', () => {
       mulRight: { min: 2, max: 12 },
       durationSeconds: 30,
     } as const;
-    const { record, recomputed } = simulateGame(narrowMul, mulberry32(20260721), {
+    const record = simulateGame(narrowMul, mulberry32(20260721), {
       count: 32,
       durationSeconds: 30,
     });
-    const result = checkProblems(record, recomputed);
+    const result = checkProblems(record, recomputeScore(record.events));
     expect(flagRules(result)).not.toContain('low-entropy');
     expect(result.violations).toEqual([]);
   });
@@ -465,9 +337,21 @@ describe('checkProblems — repetition / entropy', () => {
     expect(flagRules(result)).not.toContain('low-entropy');
   });
 
-  it('abstains when the operand space is too small to distinguish repetition', () => {
-    // A 2..3 × 2..3 mul space has only four distinct problems, so even heavy
-    // repetition is not rare enough to flag: the birthday threshold exceeds n.
+  it('does not flag repeats when only one possible problem exists', () => {
+    const settings = {
+      ...ZETAMAC_DEFAULT_SETTINGS,
+      subEnabled: false,
+      mulEnabled: false,
+      divEnabled: false,
+      addLeft: { min: 2, max: 2 },
+      addRight: { min: 2, max: 2 },
+    };
+    expect(flagRules(judgeTexts(Array<string>(15).fill('2 + 2'), settings))).not.toContain(
+      'low-entropy',
+    );
+  });
+
+  it('accepts an even distribution over four possible problems', () => {
     const tinyMul = {
       ...ZETAMAC_DEFAULT_SETTINGS,
       addEnabled: false,
@@ -483,6 +367,19 @@ describe('checkProblems — repetition / entropy', () => {
     expect(result.violations).toEqual([]);
   });
 
+  it('handles a long stream drawn from two possible problems without overflow', () => {
+    const settings = {
+      ...ZETAMAC_DEFAULT_SETTINGS,
+      subEnabled: false,
+      mulEnabled: false,
+      divEnabled: false,
+      addLeft: { min: 2, max: 2 },
+      addRight: { min: 2, max: 3 },
+    };
+    const result = judgeTexts(Array<string>(1500).fill('2 + 2'), settings);
+    expect(flagRules(result)).toContain('low-entropy');
+  });
+
   it('does not flag when no operation is enabled (degenerate space)', () => {
     const noneEnabled = {
       ...ZETAMAC_DEFAULT_SETTINGS,
@@ -496,7 +393,6 @@ describe('checkProblems — repetition / entropy', () => {
       noneEnabled,
     );
     expect(flagRules(result)).not.toContain('low-entropy');
-    // Every problem is non-producible, so the hard range check still fires.
     expect(result.violations.map((v) => v.rule)).toContain('range-nonconforming');
   });
 });

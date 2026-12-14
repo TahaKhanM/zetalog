@@ -4,13 +4,7 @@ import { cookies } from 'next/headers';
 import { clientEnv } from '../env';
 import type { Database } from './database';
 
-/**
- * Supabase client for Server Components, Server Actions, and Route Handlers.
- * Backed by the request cookie store so it acts as the signed-in user under
- * RLS. Cookie writes from a Server Component render throw (the response is
- * already streaming) — that path is expected and covered by the proxy, which
- * refreshes the session on every request; see {@link updateSession}.
- */
+// This client uses the signed-in user’s cookies and row-level permissions.
 export async function createClient() {
   const cookieStore = await cookies();
   const env = clientEnv();

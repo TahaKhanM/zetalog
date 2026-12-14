@@ -5,12 +5,7 @@
     <link href="/app.css" rel="stylesheet" />
   </head>
   <body>
-    <!--
-      Offline replica of the Zetamac /game page for the extension e2e. The #game
-      DOM mirrors the real fixture (test/fixtures/zetamac-game-page.html) exactly
-      so the versioned selectors resolve identically; app.js is a deterministic,
-      jQuery-free reimplementation of the game with a short-duration override.
-    -->
+    <!-- Keep these selectors in sync with the recorded page fixture. -->
     <div id="game">
       <span class="left">Seconds left:</span>
       <span class="correct">Score: 0</span>

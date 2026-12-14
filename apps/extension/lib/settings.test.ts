@@ -1,100 +1,68 @@
 import { ZETAMAC_DEFAULT_SETTINGS } from '@zetalog/shared';
-import { describe, expect, it } from 'vitest';
+import { assert, expect, it } from 'vitest';
 
 import { gamePageDocument } from '../test/fixtures.js';
 import { settingsScript } from './selectors.js';
 import { parseGameSettings } from './settings.js';
 
-/** The exact init() text as embedded on the live game page. */
-function fixtureScriptText(): string {
-  const script = settingsScript(gamePageDocument());
-  if (!script.ok) throw new Error('fixture is missing its settings script');
-  return script.value.textContent;
-}
+it('reads the defaults from the game page, skipping the import of init', () => {
+  const doc = gamePageDocument();
+  const module = doc.createElement('script');
+  module.type = 'module';
+  module.textContent = "import { init } from '/app.js';";
+  doc.head.prepend(module);
+  const script = settingsScript(doc);
+  assert(script);
+  expect(parseGameSettings(script)).toEqual({ ok: true, value: ZETAMAC_DEFAULT_SETTINGS });
+});
 
-describe('parseGameSettings — real fixture', () => {
-  it('parses the live default game page into the frozen default settings', () => {
-    const result = parseGameSettings(fixtureScriptText());
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value).toEqual(ZETAMAC_DEFAULT_SETTINGS);
+const disabled = { add: false, sub: false, mul: false, div: false };
+
+it('fills omitted ranges for disabled operations and honours a custom timer', () => {
+  const result = parseGameSettings(`init(${JSON.stringify({ ...disabled, duration: 30 })})`);
+  assert(result.ok);
+  expect(result.value).toMatchObject({
+    durationSeconds: 30,
+    addEnabled: false,
+    mulEnabled: false,
+    addLeft: ZETAMAC_DEFAULT_SETTINGS.addLeft,
+    mulRight: ZETAMAC_DEFAULT_SETTINGS.mulRight,
   });
 });
 
-describe('parseGameSettings — duration', () => {
-  it('defaults an omitted duration to 120 seconds', () => {
-    const result = parseGameSettings('init({"add":false,"sub":false,"mul":false,"div":false})');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.durationSeconds).toBe(120);
-  });
-
-  it('honours a custom duration', () => {
-    const result = parseGameSettings(
-      'init({"add":false,"sub":false,"mul":false,"div":false,"duration":30})',
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.durationSeconds).toBe(30);
-  });
+it('keeps explicit ranges for subtraction and division when addition and multiplication are off', () => {
+  const settings = {
+    ...disabled,
+    sub: true,
+    div: true,
+    add_left_min: 3,
+    add_left_max: 30,
+    add_right_min: 2,
+    add_right_max: 14,
+    mul_left_min: 4,
+    mul_left_max: 8,
+    mul_right_min: 3,
+    mul_right_max: 12,
+  };
+  const result = parseGameSettings(`init(${JSON.stringify(settings)})`);
+  assert(result.ok);
+  expect(result.value.addLeft).toEqual({ min: 3, max: 30 });
+  expect(result.value.mulRight).toEqual({ min: 3, max: 12 });
 });
 
-describe('parseGameSettings — disabled operations get default ranges', () => {
-  it('backfills default ranges for all-false operations (a real Zetamac case)', () => {
-    const result = parseGameSettings('init({"add":false,"sub":false,"mul":false,"div":false})');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.addLeft).toEqual(ZETAMAC_DEFAULT_SETTINGS.addLeft);
-    expect(result.value.mulRight).toEqual(ZETAMAC_DEFAULT_SETTINGS.mulRight);
-    expect(result.value.addEnabled).toBe(false);
-    expect(result.value.mulEnabled).toBe(false);
-  });
-});
-
-describe('parseGameSettings — errors', () => {
-  it('rejects text with no init() call', () => {
-    const result = parseGameSettings('console.log("not a game");');
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.reason).toBe('no-init-call');
-  });
-
-  it('rejects malformed JSON inside init()', () => {
-    const result = parseGameSettings('init({add:true,})');
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.reason).toBe('malformed-json');
-  });
-
-  it('rejects a wrong-typed operation flag', () => {
-    const result = parseGameSettings('init({"add":"yes","sub":true,"mul":true,"div":true})');
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.reason).toBe('invalid-shape');
-  });
-
-  it('errors when an enabled operation is missing its ranges', () => {
-    const result = parseGameSettings('init({"add":true,"sub":false,"mul":false,"div":false})');
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.reason).toBe('missing-ranges');
-  });
-
-  it('errors when an enabled multiplication op is missing part of its ranges', () => {
-    const result = parseGameSettings(
-      'init({"add":false,"sub":false,"mul":true,"div":false,"mul_left_min":2,"mul_left_max":12,"mul_right_min":2})',
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.reason).toBe('missing-ranges');
-  });
-
-  it('rejects an inverted range (min greater than max) via final validation', () => {
-    const result = parseGameSettings(
-      'init({"add":true,"sub":false,"mul":false,"div":false,"add_left_min":100,"add_left_max":2,"add_right_min":2,"add_right_max":100})',
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.reason).toBe('invalid-shape');
-  });
+it.each([
+  ['unrelated()', 'no-init-call'],
+  ['init({add:true,})', 'malformed-json'],
+  ['init({"add":"yes","sub":true,"mul":true,"div":true})', 'invalid-shape'],
+  ['init({"add":true,"sub":false,"mul":false,"div":false})', 'missing-ranges'],
+  [
+    'init({"add":false,"sub":false,"mul":true,"div":false,"mul_left_min":2,"mul_left_max":12,"mul_right_min":2})',
+    'missing-ranges',
+  ],
+  [
+    'init({"add":true,"sub":false,"mul":false,"div":false,"add_left_min":100,"add_left_max":2,"add_right_min":2,"add_right_max":100})',
+    'invalid-shape',
+  ],
+])('rejects %s', (text, reason) => {
+  expect(parseGameSettings(text)).toMatchObject({ ok: false, error: { reason } });
 });

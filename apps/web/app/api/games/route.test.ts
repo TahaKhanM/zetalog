@@ -25,9 +25,9 @@ const record: GameRecord = {
 
 function port(): SubmitPort {
   return {
-    countGamesReceivedSince: vi.fn(async () => Promise.resolve(0)),
-    getAcceptedScores: vi.fn(async () => Promise.resolve([])),
-    insertGame: vi.fn(async (game: GameToInsert) =>
+    countGamesReceivedSince: vi.fn(() => Promise.resolve(0)),
+    getAcceptedScores: vi.fn(() => Promise.resolve([])),
+    insertGame: vi.fn((game: GameToInsert) =>
       Promise.resolve({ id: 'row-1', outcome: game.status, serverScore: game.serverScore }),
     ),
   };
@@ -35,7 +35,7 @@ function port(): SubmitPort {
 
 function deps(over: Partial<GamesPostDeps> = {}): GamesPostDeps {
   return {
-    authenticateBearer: vi.fn(async () => Promise.resolve('user-1')),
+    authenticateBearer: vi.fn(() => Promise.resolve('user-1')),
     port: port(),
     now: () => 1_700_000_000_000,
     ...over,
@@ -60,7 +60,7 @@ describe('POST /api/games', () => {
   it('returns 401 when the bearer token does not resolve to a user', async () => {
     const response = await handleGamesPost(
       request(record, { authorization: 'Bearer bad' }),
-      deps({ authenticateBearer: vi.fn(async () => Promise.resolve(null)) }),
+      deps({ authenticateBearer: vi.fn(() => Promise.resolve(null)) }),
     );
     expect(response.status).toBe(401);
   });
@@ -143,24 +143,24 @@ describe('GET /api/games', () => {
 
   it('401s without a bearer token', async () => {
     const response = await handleGamesGet(getRequest(), {
-      authenticateBearer: vi.fn(async () => Promise.resolve('u1')),
-      listGames: vi.fn(async () => Promise.resolve([])),
+      authenticateBearer: vi.fn(() => Promise.resolve('u1')),
+      listGames: vi.fn(() => Promise.resolve([])),
     });
     expect(response.status).toBe(401);
   });
 
   it('401s for an invalid token', async () => {
     const response = await handleGamesGet(getRequest('bad'), {
-      authenticateBearer: vi.fn(async () => Promise.resolve(null)),
-      listGames: vi.fn(async () => Promise.resolve([])),
+      authenticateBearer: vi.fn(() => Promise.resolve(null)),
+      listGames: vi.fn(() => Promise.resolve([])),
     });
     expect(response.status).toBe(401);
   });
 
   it("returns the caller's games", async () => {
-    const listGames = vi.fn(async () => Promise.resolve([sample]));
+    const listGames = vi.fn(() => Promise.resolve([sample]));
     const response = await handleGamesGet(getRequest('tok'), {
-      authenticateBearer: vi.fn(async () => Promise.resolve('u1')),
+      authenticateBearer: vi.fn(() => Promise.resolve('u1')),
       listGames,
     });
     expect(response.status).toBe(200);

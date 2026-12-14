@@ -77,7 +77,7 @@ export function releaseEnvErrors(env) {
           url.pathname !== '/zetalog-link' ||
           url.search !== '' ||
           url.hash !== '' ||
-          value.includes('*')
+          value !== url.href
         ) {
           redirectsValid = false;
           errors.push('each extension redirect must be one exact Chrome Identity callback URL');
@@ -127,7 +127,7 @@ export function releaseEnvErrors(env) {
   const emailFrom = env.EMAIL_FROM;
   if (
     typeof emailFrom === 'string' &&
-    !/<[^<>\s]+@[^<>\s]+>$|^[^<>\s]+@[^<>\s]+$/u.test(emailFrom)
+    !/^(?:[^<>\r\n]*<[^<>@\s]+@[^<>@\s]+>|[^<>@\s]+@[^<>@\s]+)$/u.test(emailFrom)
   ) {
     errors.push('EMAIL_FROM must contain a valid sender address');
   }

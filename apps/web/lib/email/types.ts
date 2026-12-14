@@ -1,11 +1,5 @@
 import type { Result } from '@zetalog/shared';
 
-/**
- * The email boundary. Every send goes through one {@link EmailSender}
- * so the provider (Resend today) can be swapped without touching verification
- * logic, and so sends can be decorated with logging in exactly one place.
- */
-
 /** A ready-to-send message. `text` is an optional plain-text alternative. */
 export interface EmailMessage {
   readonly to: string;
@@ -31,10 +25,7 @@ export interface EmailSender {
 /** Whether a send succeeded or failed, as recorded in `email_events`. */
 export type EmailEventStatus = 'sent' | 'failed';
 
-/**
- * One row destined for `email_events`. The recipient is stored only as a
- * SHA-256 hash.
- */
+// Store only the recipient digest in email_events.
 export interface EmailEvent {
   readonly kind: string;
   readonly recipientHash: string;

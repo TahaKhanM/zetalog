@@ -28,7 +28,7 @@ function match(partial: Partial<IdentifierMatch> = {}): IdentifierMatch {
 
 function deps(over: Partial<AuthLookupDeps> = {}): AuthLookupDeps {
   return {
-    resolveIdentifier: vi.fn(async () => Promise.resolve<IdentifierMatch | null>(null)),
+    resolveIdentifier: vi.fn(() => Promise.resolve<IdentifierMatch | null>(null)),
     rateLimiter: createRateLimiter({ limit: LOOKUP_LIMIT_PER_MINUTE, windowMs: 60_000 }),
     now: () => NOW,
     ...over,
@@ -57,7 +57,7 @@ describe('POST /api/auth/lookup', () => {
   it('classifies a password account as signin and leaks nothing else', async () => {
     const response = await handleAuthLookup(
       request({ email: 'primary@example.com' }),
-      deps({ resolveIdentifier: vi.fn(async () => Promise.resolve(match())) }),
+      deps({ resolveIdentifier: vi.fn(() => Promise.resolve(match())) }),
     );
     expect(response.status).toBe(200);
     // Exactly the mode — no user id, no primary email, no providers.
@@ -68,7 +68,7 @@ describe('POST /api/auth/lookup', () => {
     const response = await handleAuthLookup(
       request({ email: 'o@example.com' }),
       deps({
-        resolveIdentifier: vi.fn(async () =>
+        resolveIdentifier: vi.fn(() =>
           Promise.resolve(match({ hasPassword: false, providers: ['github'] })),
         ),
       }),
@@ -80,14 +80,14 @@ describe('POST /api/auth/lookup', () => {
     const response = await handleAuthLookup(
       request({ email: 'otp@example.com' }),
       deps({
-        resolveIdentifier: vi.fn(async () => Promise.resolve(match({ hasPassword: false }))),
+        resolveIdentifier: vi.fn(() => Promise.resolve(match({ hasPassword: false }))),
       }),
     );
     expect(await response.json()).toEqual({ mode: 'set-password' });
   });
 
   it('lowercases the address before resolving', async () => {
-    const resolveIdentifier = vi.fn(async () => Promise.resolve(null));
+    const resolveIdentifier = vi.fn(() => Promise.resolve(null));
     await handleAuthLookup(request({ email: 'MiXeD@ExAmPlE.CoM' }), deps({ resolveIdentifier }));
     expect(resolveIdentifier).toHaveBeenCalledWith('mixed@example.com');
   });
@@ -120,7 +120,7 @@ describe('POST /api/auth/lookup', () => {
   });
 
   it('never calls the resolver for a rate-limited request', async () => {
-    const resolveIdentifier = vi.fn(async () => Promise.resolve(null));
+    const resolveIdentifier = vi.fn(() => Promise.resolve(null));
     const limiter = { check: () => false };
     const response = await handleAuthLookup(
       request({ email: 'a@x.com' }),

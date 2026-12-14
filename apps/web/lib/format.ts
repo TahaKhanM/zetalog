@@ -1,11 +1,5 @@
 import { ZETAMAC_DEFAULT_SETTINGS, fingerprint } from '@zetalog/shared';
 
-/**
- * Presentation helpers for the dashboard and admin queue: human relative times
- * and a readable label for a settings fingerprint. Pure — the clock is passed
- * in so output is deterministic.
- */
-
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
@@ -23,24 +17,22 @@ function ago(count: number, unit: string): string {
   return `${String(count)} ${unit}${count === 1 ? '' : 's'} ago`;
 }
 
-/**
- * A relative time like "just now", "5 minutes ago", "3 days ago", falling back
- * to an absolute UTC date ("20 Jun 2026") beyond a week. Future timestamps read
- * as "just now" so clock skew never shows a negative age.
- */
+// Treat future timestamps as clock skew and show absolute dates after a week.
 export function formatRelativeTime(iso: string, nowMs: number): string {
-  const diff = nowMs - Date.parse(iso);
+  const timestamp = Date.parse(iso);
+  if (!Number.isFinite(timestamp)) return '—';
+  const diff = nowMs - timestamp;
   if (diff < MINUTE) return 'just now';
   if (diff < HOUR) return ago(Math.floor(diff / MINUTE), 'minute');
   if (diff < DAY) return ago(Math.floor(diff / HOUR), 'hour');
   if (diff < WEEK) return ago(Math.floor(diff / DAY), 'day');
-  return absoluteDate.format(new Date(Date.parse(iso)));
+  return absoluteDate.format(timestamp);
 }
 
 /** A per-problem solve time as seconds: one decimal under 10s ("2.5s"), whole above ("13s"). */
 export function formatSolveMs(ms: number): string {
-  const seconds = ms / 1000;
-  return seconds < 10 ? `${seconds.toFixed(1)}s` : `${String(Math.round(seconds))}s`;
+  const seconds = ms < 10_000 ? Math.round(ms / 100) / 10 : ms / 1000;
+  return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
 }
 
 /** The configured duration (seconds) encoded in a fingerprint, or null. */
@@ -48,7 +40,7 @@ export function parseDurationSeconds(fingerprintStr: string): number | null {
   const token = fingerprintStr.split('|').find((part) => part.startsWith('t:'));
   if (token === undefined) return null;
   const seconds = Number(token.slice(2));
-  return Number.isFinite(seconds) ? seconds : null;
+  return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null;
 }
 
 const OPERATION_SYMBOLS: readonly { prefix: string; disabled: string; symbol: string }[] = [
@@ -58,11 +50,6 @@ const OPERATION_SYMBOLS: readonly { prefix: string; disabled: string; symbol: st
   { prefix: 'div:', disabled: 'div:off', symbol: '÷' },
 ];
 
-/**
- * A short, human label for a settings fingerprint. Default Zetamac config reads
- * "Default · 120s"; anything else lists its enabled operation symbols and
- * duration, e.g. "+ − × ÷ · 45s".
- */
 export function configLabel(fingerprintStr: string): string {
   const duration = parseDurationSeconds(fingerprintStr);
   const durationLabel = duration === null ? '?' : `${String(duration)}s`;

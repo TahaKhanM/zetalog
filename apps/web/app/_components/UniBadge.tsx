@@ -1,12 +1,5 @@
 import { badgeFor } from '@/lib/uni-brand';
 
-/**
- * University badge: the institution's official mark when we hold a
- * documented, officially-published asset (see lib/uni-brand.ts `logo` — with
- * its per-university monogram kill-switch), otherwise a monogram chip in the
- * university's brand colours. Colours/assets come exclusively from
- * `lib/uni-brand.ts`; sizes match the ledger-table and profile contexts.
- */
 const BADGE_PX = { table: 24, profile: 32, masthead: 48 } as const;
 
 export function UniBadge({

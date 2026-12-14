@@ -1,30 +1,10 @@
 #!/usr/bin/env node
-// Generate supabase/seed.sql from two open datasets.
-//
-// Dependency-free (Node >= 24, global fetch). Deterministic: the same input
-// always produces byte-identical output, so the generated seed.sql is a
-// reviewable, committed artifact. Re-run only to refresh against upstream.
-//
-//   node supabase/scripts/generate-seed.mjs
-//
-// Sources:
-//   1. Hipo world-universities dataset — GB and US institutions with domains.
-//   2. JetBrains swot — the academic-domain registry education-discount
-//      programmes verify student emails against. Its `.edu` tree fills the
-//      Hipo gaps that lock real students out: system-wide mail domains
-//      (umsystem.edu, alaska.edu, cuny.edu) and institutions Hipo omits.
-//
-// Pipeline: fetch -> Hipo GB then US (merge rows sharing a name within a
-// country, union domains) -> slugify with collision suffixes (GB first, then
-// US, continuing counters so committed slugs stay stable) -> merge swot .edu
-// domains (skip ones the registry already covers via label-boundary suffix,
-// attach to an existing US entry when the institution name matches, otherwise
-// add a new entry) -> emit `insert ... on conflict (slug) do update`, so
-// re-seeding refreshes existing rows' domains in place.
+// Regenerate seed.sql from Hipo and JetBrains swot. Existing slugs identify
+// public leaderboard URLs, so process the original GB registry first.
 
 /* global fetch, process, Buffer */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -36,25 +16,12 @@ export const SWOT_URL = 'https://codeload.github.com/JetBrains/swot/tar.gz/refs/
 
 export const OUT_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'seed.sql');
 
-/** GB first is a correctness constraint: US entries continue the collision counters. */
 export const COUNTRY_ORDER = Object.freeze(['GB', 'US']);
 
-export const ALLOWED_COUNTRIES = new Set(COUNTRY_ORDER);
-
-/** Escape a string for a single-quoted SQL literal. */
 export const sqlString = (value) => `'${String(value).replace(/'/g, "''")}'`;
 
-/**
- * Slugify a university name: lowercase ASCII, non-alphanumerics collapsed to a
- * single hyphen, no leading/trailing hyphens.
- */
 export function slugify(name) {
-  return name
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '') // strip combining diacritical marks
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+  return normalizeName(name).replaceAll(' ', '-');
 }
 
 /**
@@ -87,28 +54,18 @@ export function mergeCountry(rows, country) {
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-/**
- * Assign slugs, disambiguating collisions with a numeric suffix. `slugCounts`
- * is shared across country passes so a later country cannot steal an earlier
- * country's slug.
- */
-export function assignSlugs(universities, slugCounts) {
+// A generated suffix can collide with a literal name such as "York 2".
+function assignSlugs(universities, used) {
   return universities.map((uni) => {
-    // Non-Latin names slugify to nothing; fall back to the primary domain so
-    // legacy international .edu holders get a meaningful, collision-free slug.
     const base = slugify(uni.name) || slugify(uni.domains[0] ?? '') || 'university';
-    const seen = slugCounts.get(base) ?? 0;
-    const slug = seen === 0 ? base : `${base}-${seen + 1}`;
-    slugCounts.set(base, seen + 1);
+    let slug = base;
+    for (let n = 2; used.has(slug); n++) slug = `${base}-${n}`;
+    used.add(slug);
     return { ...uni, slug };
   });
 }
 
-/**
- * Name key for cross-dataset identity: diacritics stripped, lowercased,
- * punctuation collapsed to single spaces. "University of Massachusetts—Amherst"
- * and "University of Massachusetts Amherst" collide on purpose.
- */
+// Match spelling variants such as “Massachusetts—Amherst” and “Massachusetts Amherst”.
 export function normalizeName(name) {
   return name
     .normalize('NFKD')
@@ -133,7 +90,10 @@ export function* tarFiles(tarBuffer) {
       const end = raw.indexOf(0);
       return raw.subarray(0, end === -1 ? raw.length : end).toString('utf8');
     };
-    const size = parseInt(readString(124, 12).trim(), 8) || 0;
+    const octal = readString(124, 12).trim();
+    if (!/^[0-7]+$/.test(octal)) throw new Error('Invalid tar entry size');
+    const size = parseInt(octal, 8);
+    if (offset + 512 + size > tarBuffer.length) throw new Error('Truncated tar entry');
     const type = String.fromCharCode(block[156] ?? 0);
     const prefix = readString(345, 155);
     const path =
@@ -149,19 +109,9 @@ export function* tarFiles(tarBuffer) {
   }
 }
 
-/**
- * A swot line that is a URL, bare domain, or email address rather than an
- * institution name (contributor artifacts in a hand-edited dataset).
- */
 const isJunkName = (line) => /^https?:\/\//i.test(line) || (!/\s/.test(line) && /[.@]/.test(line));
 
-/**
- * The swot `.edu` registry: domain -> institution names. Paths under
- * `lib/domains/` encode the domain in reverse (`edu/harvard/college.txt` is
- * `college.harvard.edu`); each file lists one institution name per line
- * (system-wide domains list every campus). Files with no usable name are
- * skipped.
- */
+// swot stores college.harvard.edu as edu/harvard/college.txt, one name per line.
 export function swotEduDomains(tarBuffer) {
   const domains = new Map();
   for (const { path, body } of tarFiles(tarBuffer)) {
@@ -182,14 +132,7 @@ export function swotEduDomains(tarBuffer) {
 /** Sort key that visits parent domains before their subdomains. */
 const reversedLabels = (domain) => domain.split('.').reverse().join('.');
 
-/**
- * Fold swot `.edu` domains into the registry. A domain the registry already
- * matches (exactly or as a label-boundary suffix) is skipped; an uncovered
- * one attaches to the existing US entry whose name matches, or becomes a new
- * US entry. Multi-name files (whole university systems) prefer the name
- * containing "System" so a shared mail domain is not attributed to one
- * campus. Returns `{ merged, added }` without mutating the input.
- */
+// Prefer a system name to an arbitrary campus for shared mail domains.
 export function mergeSwot(universities, swotDomains) {
   const registered = new Set(universities.flatMap((uni) => uni.domains));
   const isCovered = (domain) => {
@@ -202,7 +145,8 @@ export function mergeSwot(universities, swotDomains) {
 
   const usNameByNorm = new Map();
   for (const uni of universities) {
-    if (uni.country === 'US') usNameByNorm.set(normalizeName(uni.name), uni.name);
+    const key = normalizeName(uni.name);
+    if (uni.country === 'US' && key) usNameByNorm.set(key, uni.name);
   }
 
   const attachments = new Map();
@@ -236,22 +180,17 @@ export function mergeSwot(universities, swotDomains) {
   return { merged, added };
 }
 
-/**
- * GB universities first (committed slugs), then US, continuing collision
- * counters; swot-only entries are slugged last so neither upstream can steal
- * a committed slug.
- */
 export function universitiesFromDataset(rows, swotDomains = new Map()) {
   if (!Array.isArray(rows)) {
     throw new Error('Unexpected dataset shape: expected a JSON array');
   }
-  const slugCounts = new Map();
+  const used = new Set();
   const all = [];
   for (const country of COUNTRY_ORDER) {
-    all.push(...assignSlugs(mergeCountry(rows, country), slugCounts));
+    all.push(...assignSlugs(mergeCountry(rows, country), used));
   }
   const { merged, added } = mergeSwot(all, swotDomains);
-  return [...merged, ...assignSlugs(added, slugCounts)];
+  return [...merged, ...assignSlugs(added, used)];
 }
 
 const INSERT_PAIR = /values \('((?:[^']|'')*)', '((?:[^']|'')*)'/g;
@@ -270,14 +209,7 @@ export function parseSeedPairs(sql) {
   return pairs;
 }
 
-/**
- * Fail loudly if any previously committed slug would be REMAPPED to a
- * different name: rows upsert on slug, so a stolen slug would silently
- * rewrite the existing university in production. A committed slug that
- * merely disappears from the regenerated seed (an upstream rename or a
- * domain migrating between sources) is only warned about — the production
- * row persists untouched, which is harmless.
- */
+// Upserting a recycled slug would transfer the existing leaderboard to another university.
 export function assertSlugStability(previousSql, universities, warn) {
   const previous = parseSeedPairs(previousSql);
   if (previous.size === 0 && /insert into public\.universities/i.test(previousSql)) {
@@ -359,7 +291,9 @@ export async function main() {
   }
 
   const output = renderSeedSql(universities);
-  await writeFile(OUT_PATH, output, 'utf8');
+  const temp = `${OUT_PATH}.${process.pid}.tmp`;
+  await writeFile(temp, output, 'utf8');
+  await rename(temp, OUT_PATH);
 
   const gb = universities.filter((uni) => uni.country === 'GB').length;
   const us = universities.filter((uni) => uni.country === 'US').length;

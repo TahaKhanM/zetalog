@@ -3,15 +3,7 @@ import { settingsFromFingerprint, type GameRecord } from '@zetalog/shared';
 import { type RemoteGame } from './api.js';
 import { type StoredGame } from './store.js';
 
-/**
- * Rebuild a local {@link StoredGame} from a server game, so the extension can
- * show a linked account's history (including games played on another device or
- * before this install existed). Settings are reconstructed from the fingerprint
- * (lossless for display — see `settingsFromFingerprint`); the event stream is
- * not fetched, so focus analysis stays local, but the score, personal bests,
- * trend and sync status all appear. The `sync` state is the terminal
- * already-synced value so the queue never re-submits a backfilled game.
- */
+// History includes scores and settings but no local events. Its sync state prevents resubmission.
 export function remoteGameToStored(
   remote: RemoteGame,
   ownerUserId: string | null = null,
@@ -46,16 +38,9 @@ export function remoteGameToStored(
       sync: { state: 'revoked', outcome: 'user_removed', serverScore: remote.serverScore },
     };
   }
-  if (remote.status === 'quarantined' || remote.status === 'rejected') {
-    return {
-      ...base,
-      status: 'quarantined',
-      sync: { state: 'uploaded', outcome: remote.status, serverScore: remote.serverScore },
-    };
-  }
   return {
     ...base,
-    status: 'kept',
+    status: remote.status === 'accepted' ? 'kept' : 'quarantined',
     sync: { state: 'uploaded', outcome: remote.status, serverScore: remote.serverScore },
   };
 }

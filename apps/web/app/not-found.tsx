@@ -1,6 +1,5 @@
 import Link from 'next/link';
 
-/** Collegiate-clean 404 in the fixed design language. */
 export default function NotFound(): React.JSX.Element {
   return (
     <div className="page-404">

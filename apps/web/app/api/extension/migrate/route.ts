@@ -15,7 +15,6 @@ export function OPTIONS(): Response {
   return new Response(null, { status: 204, headers: MIGRATE_CORS_HEADERS });
 }
 
-/** Silently replace a still-valid legacy Supabase session with an independent credential. */
 export async function POST(request: Request): Promise<Response> {
   const service = createServiceClient();
   return handleMigrate(request, {

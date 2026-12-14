@@ -1,17 +1,8 @@
 import { extensionRedirectUriSchema, isAllowedExtensionRedirect } from '@/lib/extension-oauth';
-import { apiError, apiJson } from '@/lib/http';
+import { extensionCors, apiError, apiJson } from '@/lib/http';
 
-export const LINK_STATUS_CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-};
+export const LINK_STATUS_CORS_HEADERS = extensionCors('GET', 'public');
 
-/**
- * Preflight the exact callback derived by Chrome before opening an interactive
- * auth window. This turns a stale Web Store id / deployment allowlist mismatch
- * into a useful error instead of a sign-in window that simply disappears.
- */
 export function handleLinkStatus(
   request: Request,
   allowedRedirectUris: readonly string[],

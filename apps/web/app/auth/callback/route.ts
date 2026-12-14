@@ -1,22 +1,14 @@
 import { NextResponse } from 'next/server';
 
+import { safeNext } from '@/app/signin/safe-next';
 import { createClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
-/**
- * `GET /auth/callback` — exchanges the OAuth `?code` for a session (Google; also honours any legacy email links)
- * and redirects onward. `next` is validated to be an in-app path so
- * the callback can never be turned into an open redirect.
- */
 export async function GET(request: Request): Promise<Response> {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get('code');
-  const requestedNext = searchParams.get('next');
-  const next =
-    requestedNext !== null && requestedNext.startsWith('/') && !requestedNext.startsWith('//')
-      ? requestedNext
-      : '/me';
+  const next = safeNext(searchParams.get('next'));
 
   if (code !== null) {
     const supabase = await createClient();
@@ -26,5 +18,7 @@ export async function GET(request: Request): Promise<Response> {
     }
   }
 
-  return NextResponse.redirect(`${origin}/signin?error=auth`);
+  const retry = new URL('/signin?error=auth', origin);
+  retry.searchParams.set('next', next);
+  return NextResponse.redirect(retry);
 }

@@ -9,7 +9,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path to public, extensions, pg_catalog;
 
-select plan(17);
+select plan(24);
 
 -- Fixtures -----------------------------------------------------------------
 insert into public.universities (name, slug, domains)
@@ -156,6 +156,46 @@ select is(
     where id = '66666666-6666-6666-6666-666666666666'),
   (select id from public.universities where slug = 'lb-badge-uni'),
   'domain matching is case-insensitive');
+
+-- Sign-up and code confirmation must pick the same most specific host.
+insert into public.universities (name, slug, domains)
+values ('Badge College', 'lb-college', array['college.badgematch.example']);
+
+insert into auth.users (instance_id, id, aud, role, email)
+values ('00000000-0000-0000-0000-000000000000',
+        '77777777-7777-7777-7777-777777777777', 'authenticated', 'authenticated',
+        'a@math.college.badgematch.example');
+
+select is(
+  (select university_id from public.profiles where id = '77777777-7777-7777-7777-777777777777'),
+  (select id from public.universities where slug = 'lb-college'),
+  'a deeper subdomain inherits the closest registered badge');
+select is(public.university_for_email('x@notbadgematch.example'), null::uuid,
+  'a partial domain label cannot match');
+
+insert into public.uni_verifications (user_id, email, code_hash, expires_at)
+values ('55555555-5555-5555-5555-555555555555', 'y@mail.COLLEGE.badgematch.example',
+        'sample', now() + interval '15 minutes');
+
+select is(
+  (select status from public.confirm_uni_verification(
+    '55555555-5555-5555-5555-555555555555', 'sample', now() + interval '15 minutes')),
+  'expired', 'a code expires at its exact deadline');
+
+select results_eq(
+  $$select status, university_slug from public.confirm_uni_verification(
+    '55555555-5555-5555-5555-555555555555', 'sample')$$,
+  $$values ('ok', 'lb-college')$$,
+  'the confirmation step accepts the same domain as the request');
+
+select ok(public.remove_owned_game(user_id, client_game_id), 'a pending review can be hidden')
+  from public.games where status = 'quarantined' and user_id = '11111111-1111-1111-1111-111111111111';
+select ok(public.restore_owned_game(user_id, client_game_id), 'the owner can restore it')
+  from public.games where status = 'user_removed' and user_id = '11111111-1111-1111-1111-111111111111';
+select is(
+  (select status::text from public.games where user_id = '11111111-1111-1111-1111-111111111111'
+   and server_score = 999),
+  'quarantined', 'restoring a game does not approve it');
 
 select * from finish();
 rollback;

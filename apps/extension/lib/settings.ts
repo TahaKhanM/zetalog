@@ -16,12 +16,7 @@ export interface SettingsParseError {
   readonly detail?: string;
 }
 
-/**
- * The flat object Zetamac passes to `init()`. Operation flags are required
- * booleans; every operand range and the duration are optional numbers
- * (Zetamac omits `duration` when it is the default 120). Unknown keys are
- * ignored — we only read what we understand.
- */
+// Zetamac omits the duration for a default 120-second game.
 const rawSettingsSchema = z.object({
   add: z.boolean(),
   sub: z.boolean(),
@@ -43,105 +38,75 @@ type RawSettings = z.infer<typeof rawSettingsSchema>;
 /** Matches `init({ ...flat object... })`; the settings object is never nested. */
 const INIT_CALL_PATTERN = /init\(\s*(\{[^{}]*\})\s*\)/u;
 
-/** Zetamac's default duration when the `duration` field is omitted. */
-const DEFAULT_DURATION_SECONDS = 120;
-
-function err_<T>(
+function settingsError<T>(
   reason: SettingsParseError['reason'],
   detail?: string,
 ): Result<T, SettingsParseError> {
   return err(detail === undefined ? { reason } : { reason, detail });
 }
 
-/**
- * Resolve one operation's operand ranges. An enabled operation must carry all
- * four bounds (else `missing-ranges`); a disabled operation inherits the frozen
- * defaults so its fingerprint stays stable regardless of stale form values.
- */
-function resolveRanges(
-  enabled: boolean,
-  bounds: {
-    readonly leftMin: number | undefined;
-    readonly leftMax: number | undefined;
-    readonly rightMin: number | undefined;
-    readonly rightMax: number | undefined;
-  },
-  defaults: { readonly left: OperandRange; readonly right: OperandRange },
-): Result<{ readonly left: OperandRange; readonly right: OperandRange }, SettingsParseError> {
-  if (!enabled) return ok(defaults);
-  const { leftMin, leftMax, rightMin, rightMax } = bounds;
+// Subtraction and division use the same bounds as their forward operations.
+function ranges(
+  raw: RawSettings,
+  op: 'add' | 'mul',
+): { left: OperandRange; right: OperandRange } | null {
+  const enabled = op === 'add' ? raw.add || raw.sub : raw.mul || raw.div;
+  if (!enabled) {
+    return {
+      left: ZETAMAC_DEFAULT_SETTINGS[`${op}Left`],
+      right: ZETAMAC_DEFAULT_SETTINGS[`${op}Right`],
+    };
+  }
+  const leftMin = raw[`${op}_left_min`];
+  const leftMax = raw[`${op}_left_max`];
+  const rightMin = raw[`${op}_right_min`];
+  const rightMax = raw[`${op}_right_max`];
   if (
     leftMin === undefined ||
     leftMax === undefined ||
     rightMin === undefined ||
     rightMax === undefined
-  ) {
-    return err_('missing-ranges');
-  }
-  return ok({ left: { min: leftMin, max: leftMax }, right: { min: rightMin, max: rightMax } });
+  )
+    return null;
+  return { left: { min: leftMin, max: leftMax }, right: { min: rightMin, max: rightMax } };
 }
 
 function toSettings(raw: RawSettings): Result<ZetamacSettings, SettingsParseError> {
-  const add = resolveRanges(
-    raw.add,
-    {
-      leftMin: raw.add_left_min,
-      leftMax: raw.add_left_max,
-      rightMin: raw.add_right_min,
-      rightMax: raw.add_right_max,
-    },
-    { left: ZETAMAC_DEFAULT_SETTINGS.addLeft, right: ZETAMAC_DEFAULT_SETTINGS.addRight },
-  );
-  if (!add.ok) return add;
-
-  const mul = resolveRanges(
-    raw.mul,
-    {
-      leftMin: raw.mul_left_min,
-      leftMax: raw.mul_left_max,
-      rightMin: raw.mul_right_min,
-      rightMax: raw.mul_right_max,
-    },
-    { left: ZETAMAC_DEFAULT_SETTINGS.mulLeft, right: ZETAMAC_DEFAULT_SETTINGS.mulRight },
-  );
-  if (!mul.ok) return mul;
+  const add = ranges(raw, 'add');
+  const mul = ranges(raw, 'mul');
+  if (!add || !mul) return settingsError('missing-ranges');
 
   const candidate = {
     addEnabled: raw.add,
-    addLeft: add.value.left,
-    addRight: add.value.right,
+    addLeft: add.left,
+    addRight: add.right,
     subEnabled: raw.sub,
     mulEnabled: raw.mul,
-    mulLeft: mul.value.left,
-    mulRight: mul.value.right,
+    mulLeft: mul.left,
+    mulRight: mul.right,
     divEnabled: raw.div,
-    durationSeconds: raw.duration ?? DEFAULT_DURATION_SECONDS,
+    durationSeconds: raw.duration ?? ZETAMAC_DEFAULT_SETTINGS.durationSeconds,
   };
 
   const validated = zetamacSettingsSchema.safeParse(candidate);
-  if (!validated.success) return err_('invalid-shape', validated.error.message);
+  if (!validated.success) return settingsError('invalid-shape', validated.error.message);
   return ok(validated.data);
 }
 
-/**
- * Parse the settings a Zetamac game page embeds in its `init({...})` call.
- * Total function: every failure mode is a typed `Result` error, never a throw.
- */
 export function parseGameSettings(scriptText: string): Result<ZetamacSettings, SettingsParseError> {
   const match = INIT_CALL_PATTERN.exec(scriptText);
   const json = match?.[1];
-  if (json === undefined) return err_('no-init-call');
+  if (json === undefined) return settingsError('no-init-call');
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
   } catch (error) {
-    // JSON.parse only ever throws a SyntaxError; String() captures it without a dead branch.
-    return err_('malformed-json', String(error));
+    return settingsError('malformed-json', String(error));
   }
 
   const raw = rawSettingsSchema.safeParse(parsed);
-  if (!raw.success) return err_('invalid-shape', raw.error.message);
+  if (!raw.success) return settingsError('invalid-shape', raw.error.message);
 
   return toSettings(raw.data);
 }

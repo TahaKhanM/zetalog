@@ -1,7 +1,6 @@
-import { createHash } from 'node:crypto';
-
 import { z } from 'zod';
 
+import { sha256Hex } from './hash';
 import type { Db } from './supabase/database';
 
 if (typeof window !== 'undefined')
@@ -18,10 +17,9 @@ export async function consumeSharedRateLimit(
     limit: number;
   },
 ): Promise<boolean> {
-  const keyHash = createHash('sha256').update(input.key, 'utf8').digest('hex');
   const result = await service.rpc('consume_auth_rate_limit', {
     p_bucket: input.bucket,
-    p_key_hash: keyHash,
+    p_key_hash: sha256Hex(input.key),
     p_now: new Date(input.nowMs).toISOString(),
     p_window_seconds: Math.max(1, Math.ceil(input.windowMs / 1000)),
     p_limit: input.limit,

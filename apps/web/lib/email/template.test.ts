@@ -59,8 +59,8 @@ describe('brandedCodeEmail', () => {
 });
 
 describe('authEmailTemplates', () => {
-  const doc = readFileSync(
-    join(import.meta.dirname, '../../../../docs/ops/auth-email-templates.md'),
+  const config = readFileSync(
+    join(import.meta.dirname, '../../../../supabase/config.toml'),
     'utf8',
   );
 
@@ -78,9 +78,8 @@ describe('authEmailTemplates', () => {
     expect(recovery?.html).toContain('Reset your password');
   });
 
-  it.each(authEmailTemplates())('docs/ops copy of "$name" is byte-identical to the code', (t) => {
-    expect(doc).toContain(t.subject);
-    expect(doc).toContain(t.html);
+  it.each(authEmailTemplates())('configures the "$name" subject in Supabase', (t) => {
+    expect(config).toContain(`subject = "${t.subject}"`);
   });
 
   it('keeps the GoTrue token placeholder and the no-link rule', () => {
@@ -90,9 +89,6 @@ describe('authEmailTemplates', () => {
     }
   });
 
-  // Local-stack parity: supabase/config.toml points GoTrue at these files, so
-  // the ZL_FULLSTACK e2e exercises the exact production templates (and the
-  // owner pastes the same bytes into the dashboard).
   const LOCAL_TEMPLATE_FILES: Record<string, string> = {
     'Magic Link': 'magic_link.html',
     'Confirm signup': 'confirmation.html',

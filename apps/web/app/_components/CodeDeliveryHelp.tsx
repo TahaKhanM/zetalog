@@ -8,7 +8,6 @@ interface CodeDeliveryHelpProps {
   readonly onResend: () => void;
 }
 
-/** Delivery help shown after a verification code has been sent. */
 export function CodeDeliveryHelp({
   disabled = false,
   sending,

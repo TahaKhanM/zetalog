@@ -6,11 +6,6 @@ import { handleAliasDelete } from './handler';
 
 export const dynamic = 'force-dynamic';
 
-/**
- * `DELETE /api/verify/alias` — remove the verified university email and the
- * badge that came with it. Core logic lives in
- * {@link handleAliasDelete}; this file wires the real service-role writes.
- */
 export async function DELETE(): Promise<Response> {
   const service = createServiceClient();
   return handleAliasDelete({

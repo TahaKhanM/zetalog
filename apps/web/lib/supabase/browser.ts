@@ -9,11 +9,6 @@ export function supabaseCookieName(projectUrl: string): string {
   return `sb-${projectRef}-auth-token`;
 }
 
-/**
- * Supabase client for use in Client Components. Reads and writes the session
- * via browser cookies so it stays in sync with the server/proxy clients. Only
- * the anon key is used — RLS is the security boundary.
- */
 export function createClient() {
   const env = clientEnv();
   // Browser requests stay on the application origin and are forwarded by the

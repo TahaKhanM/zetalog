@@ -1,4 +1,4 @@
-import { recomputeScore, type GameRecord } from '@zetalog/shared';
+import { gameRecordSchema, recomputeScore, type GameRecord } from '@zetalog/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { mountGamePage } from '../test/fixtures.js';
@@ -81,33 +81,35 @@ describe('startCapture — a full clean game', () => {
     problemEl().textContent = '34 + 66';
   });
 
-  it('records the scripted game and hands a schema-valid record to onGameComplete', async () => {
+  it.each([
+    ['20 + 5', '25'],
+    ['34 + 66', '100'],
+  ])('records two solves when the next problem is %s', async (problem, answer) => {
     const { clock, set } = makeClock();
     const { hooks, completed, failed } = makeHooks();
     startCapture({ document, window, clock, hooks });
 
     set(900);
     typeAnswer('100');
-    advance('20 + 5', 1);
+    advance(problem, 1);
     await flush();
-
     set(1500);
-    typeAnswer('25');
+    typeAnswer(answer);
     advance('9 + 9', 2);
     await flush();
-
     set(2000);
     answerEl().disabled = true;
     await flush();
 
     expect(failed).toHaveLength(0);
     expect(completed).toHaveLength(1);
-    const record = completed[0];
-    if (record === undefined) return;
-    expect(record.claimedScore).toBe(2);
-    expect(record.playedMs).toBe(2000);
-    expect(record.startedAtMs).toBe(1_700_000_000_000);
-    expect(record.id).toBe('22222222-2222-4222-8222-222222222222');
+    const record = gameRecordSchema.parse(completed[0]);
+    expect(record).toMatchObject({
+      claimedScore: 2,
+      playedMs: 2000,
+      startedAtMs: 1_700_000_000_000,
+      id: '22222222-2222-4222-8222-222222222222',
+    });
     expect(record.events.map((e) => e.kind)).toEqual([
       'problem',
       'input',
@@ -117,66 +119,8 @@ describe('startCapture — a full clean game', () => {
       'accepted',
       'problem',
     ]);
-    expect(recomputeScore(record.events).score).toBe(2);
-  });
-
-  it('records a repeated identical problem so both accepts recompute (Zetamac ~0.7% of games)', async () => {
-    const { clock, set } = makeClock();
-    const { hooks, completed } = makeHooks();
-    // beforeEach painted the first problem '34 + 66'.
-    startCapture({ document, window, clock, hooks });
-
-    set(900);
-    typeAnswer('100');
-    // Zetamac legitimately shows the SAME problem text again after a correct answer.
-    advance('34 + 66', 1);
-    await flush();
-
-    set(1500);
-    typeAnswer('100');
-    advance('9 + 9', 2);
-    await flush();
-
-    set(2000);
-    answerEl().disabled = true;
-    await flush();
-
-    const record = completed[0];
-    if (record === undefined) throw new Error('no record');
-    // The repeated problem must get its own `problem` event, so the second
-    // accept has a problem to attach to.
-    expect(record.events.map((e) => e.kind)).toEqual([
-      'problem',
-      'input',
-      'accepted',
-      'problem',
-      'input',
-      'accepted',
-      'problem',
-    ]);
-    const recomputed = recomputeScore(record.events);
-    expect(recomputed.score).toBe(2);
-    expect(recomputed.anomalies).toEqual([]);
-  });
-
-  it('emits the accepted answer before the next problem (server-recomputable order)', async () => {
-    const { clock, set } = makeClock();
-    const { hooks, completed } = makeHooks();
-    startCapture({ document, window, clock, hooks });
-
-    set(500);
-    typeAnswer('100');
-    advance('20 + 5', 1);
-    await flush();
-
-    set(1000);
-    answerEl().disabled = true;
-    await flush();
-
-    const record = completed[0];
-    if (record === undefined) throw new Error('no record');
-    const accepted = record.events.find((e) => e.kind === 'accepted');
-    expect(accepted?.answer).toBe(100);
+    expect(record.events[2]).toMatchObject({ answer: 100 });
+    expect(recomputeScore(record.events)).toMatchObject({ score: 2, anomalies: [] });
   });
 
   it('does not save twice when disabled fires more than once', async () => {
@@ -204,12 +148,7 @@ describe('startCapture — page handler clears the input on accept (real Zetamac
     const { clock, set } = makeClock();
     const { hooks, completed } = makeHooks();
 
-    // Zetamac's own handler (test/fixtures/zetamac-app.js): registered on the
-    // input at page INIT — i.e. before the content script's capture listener
-    // listener — it accepts inside the same bubble-phase `input` dispatch and
-    // clears the field synchronously via problemGeng() → answer.val(''), which
-    // fires no further input event. Any later-registered same-target listener
-    // therefore reads "" on every accepting keystroke.
+    // The page clears a correct answer before a later target listener could read it.
     const input = answerEl();
     input.addEventListener('input', () => {
       if (input.value.trim() === '100') {
@@ -232,9 +171,6 @@ describe('startCapture — page handler clears the input on accept (real Zetamac
     const record = completed[0];
     if (record === undefined) throw new Error('no record');
     const accepted = record.events.find((e) => e.kind === 'accepted');
-    // The recorder must have snapshotted "100" BEFORE the page handler cleared
-    // the field — the derived accept carries the real answer and the stream
-    // recomputes to the verified score with zero anomalies.
     expect(accepted?.answer).toBe(100);
     const recomputed = recomputeScore(record.events);
     expect(recomputed.score).toBe(1);
@@ -328,33 +264,33 @@ describe('startCapture — mid-game exit', () => {
     problemEl().textContent = '34 + 66';
   });
 
-  it('preserves a partial game on real navigation for restart quarantine', async () => {
+  it('includes a final solve when navigation beats the mutation observer', async () => {
     const { clock, set } = makeClock();
     const { hooks, completed } = makeHooks();
     startCapture({ document, window, clock, hooks });
-
     set(700);
     typeAnswer('100');
     advance('20 + 5', 1);
-    await flush();
-
     set(1200);
     window.dispatchEvent(new Event('pagehide'));
     await flush();
 
     expect(completed).toHaveLength(1);
-    expect(completed[0]?.claimedScore).toBe(1);
-    expect(completed[0]?.playedMs).toBe(1200);
+    const record = gameRecordSchema.parse(completed[0]);
+    expect(record).toMatchObject({ claimedScore: 1, playedMs: 1200 });
+    expect(recomputeScore(record.events).score).toBe(1);
   });
 
   it('checkpoints the first input before an immediate navigation can cancel capture', () => {
     const { clock, set } = makeClock();
     const { hooks, checkpoints } = makeHooks();
-    startCapture({ document, window, clock, hooks });
+    const handle = startCapture({ document, window, clock, hooks });
 
+    problemEl().dispatchEvent(new Event('input', { bubbles: true }));
     set(700);
     typeAnswer('100');
 
+    handle.stop();
     expect(checkpoints).toHaveLength(1);
     expect(checkpoints[0]?.events.map((event) => event.kind)).toEqual(['problem', 'input']);
     expect(checkpoints[0]?.playedMs).toBe(700);
@@ -383,37 +319,43 @@ describe('startCapture — mid-game exit', () => {
 });
 
 describe('startCapture — capture failures', () => {
-  it('reports a capture failure when the settings script is absent', () => {
-    document.documentElement.innerHTML =
-      '<body><div id="game"><span class="problem"></span><input class="answer" /><span class="correct">Score: 0</span></div></body>';
+  it.each([
+    ['missing game', () => document.querySelector('#game')?.remove()],
+    [
+      'missing problem',
+      () => {
+        problemEl().remove();
+      },
+    ],
+    [
+      'missing answer',
+      () => {
+        answerEl().remove();
+      },
+    ],
+    ['missing timer', () => document.querySelector('#game .left')?.remove()],
+    ['missing module', () => document.querySelector('script[type="module"]')?.remove()],
+    [
+      'missing score',
+      () => {
+        scoreEl().remove();
+      },
+    ],
+    [
+      'malformed settings',
+      () => {
+        const script = document.querySelector('script[type="module"]');
+        if (script) script.textContent = 'init({not valid json})';
+      },
+    ],
+  ] as const)('reports a capture failure for %s', (_, invalidate) => {
+    mountGamePage();
+    invalidate();
     const { clock } = makeClock();
     const { hooks, completed, failed } = makeHooks();
-    startCapture({ document, window, clock, hooks });
-
+    startCapture({ document, window, clock, hooks }).stop();
     expect(completed).toHaveLength(0);
     expect(failed).toHaveLength(1);
     expect(failed[0]?.events).toEqual([]);
-  });
-
-  it('reports a capture failure when a required element is missing', () => {
-    mountGamePage();
-    scoreEl().remove();
-    const { clock } = makeClock();
-    const { hooks, completed, failed } = makeHooks();
-    startCapture({ document, window, clock, hooks });
-
-    expect(completed).toHaveLength(0);
-    expect(failed).toHaveLength(1);
-  });
-
-  it('reports a capture failure when the embedded settings are malformed', () => {
-    document.documentElement.innerHTML =
-      '<body><div id="game"><span class="left">Seconds left: 120</span><span class="problem"></span><input class="answer" /><span class="correct">Score: 0</span></div><script type="module">init({not valid json})</script></body>';
-    const { clock } = makeClock();
-    const { hooks, completed, failed } = makeHooks();
-    startCapture({ document, window, clock, hooks });
-
-    expect(completed).toHaveLength(0);
-    expect(failed).toHaveLength(1);
   });
 });

@@ -1,9 +1,10 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 
 import { z } from 'zod';
 
 import { userIdFromBearer } from './auth';
 import { pkceChallengeSchema, pkceVerifierSchema } from './extension-oauth';
+import { sha256Hex } from './hash';
 import type { Db } from './supabase/database';
 
 // Server-only tripwire: this module creates and hashes bearer credentials.
@@ -21,22 +22,13 @@ const credentialRowSchema = z.object({
   user_id: z.uuid(),
 });
 
-const returnedUserSchema = z.union([z.uuid(), z.array(z.uuid()), z.null()]);
-
-/** SHA-256 is sufficient here because every secret has 256 bits of entropy. */
-export function hashExtensionSecret(secret: string): string {
-  return createHash('sha256').update(secret, 'utf8').digest('hex');
-}
+const returnedUserSchema = z.union([z.uuid(), z.array(z.uuid()).max(1), z.null()]);
 
 function randomSecret(prefix: string): string {
   return `${prefix}${randomBytes(32).toString('base64url')}`;
 }
 
-/**
- * Create a short-lived authorization code bound to the extension's S256 PKCE
- * challenge. The raw code exists only in the redirect; the database retains
- * its SHA-256 digest, never the redeemable value.
- */
+// Only the redirect receives the raw PKCE-bound code. Store its digest.
 export async function createExtensionAuthorizationCode(
   service: Db,
   userId: string,
@@ -49,7 +41,7 @@ export async function createExtensionAuthorizationCode(
     throw new Error('createExtensionAuthorizationCode: invalid code challenge');
   const code = randomSecret(EXTENSION_AUTHORIZATION_CODE_PREFIX);
   const { error } = await service.from('extension_authorization_codes').insert({
-    code_hash: hashExtensionSecret(code),
+    code_hash: sha256Hex(code),
     user_id: userId,
     code_challenge: parsedChallenge.data,
     redirect_uri: redirectUri,
@@ -67,11 +59,12 @@ export async function createExtensionCredential(
   nowMs = Date.now(),
 ): Promise<string> {
   const token = randomSecret(EXTENSION_TOKEN_PREFIX);
+  const timestamp = new Date(nowMs).toISOString();
   const { error } = await service.from('extension_credentials').insert({
     user_id: userId,
-    token_hash: hashExtensionSecret(token),
-    created_at: new Date(nowMs).toISOString(),
-    last_used_at: new Date(nowMs).toISOString(),
+    token_hash: sha256Hex(token),
+    created_at: timestamp,
+    last_used_at: timestamp,
   });
   if (error !== null) throw new Error(`createExtensionCredential: ${error.message}`);
   return token;
@@ -88,7 +81,7 @@ export async function createGameChallenge(
     .from('game_challenges')
     .insert({
       user_id: userId,
-      nonce_hash: hashExtensionSecret(nonce),
+      nonce_hash: sha256Hex(nonce),
       issued_at: new Date(nowMs).toISOString(),
       start_expires_at: new Date(nowMs + GAME_START_WINDOW_MS).toISOString(),
     })
@@ -112,10 +105,10 @@ export async function redeemExtensionAuthorizationCode(
   if (!parsedVerifier.success) return null;
   const credential = randomSecret(EXTENSION_TOKEN_PREFIX);
   const result = await service.rpc('redeem_extension_authorization_code', {
-    p_code_hash: hashExtensionSecret(code),
+    p_code_hash: sha256Hex(code),
     p_code_verifier: parsedVerifier.data,
     p_redirect_uri: redirectUri,
-    p_token_hash: hashExtensionSecret(credential),
+    p_token_hash: sha256Hex(credential),
     p_now: new Date(nowMs).toISOString(),
   });
   if (result.error !== null)
@@ -132,12 +125,12 @@ export async function userIdFromApiBearer(
   nowMs = Date.now(),
 ): Promise<string | null> {
   if (!token.startsWith(EXTENSION_TOKEN_PREFIX))
-    return nowMs < LEGACY_API_SUNSET_MS ? userIdFromBearer(service, token) : null;
+    return userIdFromLegacyBearer(service, token, nowMs);
 
   const result = await service
     .from('extension_credentials')
     .select('id, user_id')
-    .eq('token_hash', hashExtensionSecret(token))
+    .eq('token_hash', sha256Hex(token))
     .is('revoked_at', null)
     .maybeSingle();
   if (result.error !== null || result.data === null) return null;
@@ -148,7 +141,7 @@ export async function userIdFromApiBearer(
   void Promise.resolve(
     service
       .from('extension_credentials')
-      .update({ last_used_at: new Date().toISOString() })
+      .update({ last_used_at: new Date(nowMs).toISOString() })
       .eq('id', row.id),
   ).catch(() => undefined);
   return row.user_id;
@@ -170,7 +163,7 @@ export async function revokeExtensionCredential(service: Db, token: string): Pro
   const result = await service
     .from('extension_credentials')
     .update({ revoked_at: new Date().toISOString() })
-    .eq('token_hash', hashExtensionSecret(token))
+    .eq('token_hash', sha256Hex(token))
     .is('revoked_at', null)
     .select('id');
   if (result.error !== null) throw new Error(`revokeExtensionCredential: ${result.error.message}`);

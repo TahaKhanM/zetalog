@@ -9,6 +9,12 @@ describe('checkHistory', () => {
     expect(checkHistory(200, { acceptedScores: [10, 12] })).toBeNull();
   });
 
+  it('handles histories larger than the JS function argument limit', () => {
+    const acceptedScores = new Array<number>(200_000).fill(40);
+    acceptedScores[0] = 90;
+    expect(checkHistory(100, { acceptedScores })).toBeNull();
+  });
+
   it('flags a score far above the personal best', () => {
     expect(checkHistory(95, tenGames)).toBe('pb-jump'); // 62 + max(15, 15.5) = 77.5
   });

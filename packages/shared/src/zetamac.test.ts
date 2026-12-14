@@ -21,8 +21,18 @@ describe('fingerprint', () => {
   });
 
   it('collapses ranges of disabled operations', () => {
-    const a = { ...ZETAMAC_DEFAULT_SETTINGS, addEnabled: false, addLeft: { min: 1, max: 5 } };
-    const b = { ...ZETAMAC_DEFAULT_SETTINGS, addEnabled: false, addLeft: { min: 9, max: 99 } };
+    const a = {
+      ...ZETAMAC_DEFAULT_SETTINGS,
+      addEnabled: false,
+      subEnabled: false,
+      addLeft: { min: 1, max: 5 },
+    };
+    const b = {
+      ...ZETAMAC_DEFAULT_SETTINGS,
+      addEnabled: false,
+      subEnabled: false,
+      addLeft: { min: 9, max: 99 },
+    };
     expect(fingerprint(a)).toBe(fingerprint(b));
   });
 
@@ -54,6 +64,14 @@ describe('settingsFromFingerprint', () => {
       { ...ZETAMAC_DEFAULT_SETTINGS, mulLeft: { min: 2, max: 20 } },
     ],
     ['a custom addition range', { ...ZETAMAC_DEFAULT_SETTINGS, addRight: { min: 1, max: 9 } }],
+    [
+      'custom subtraction only in the additive pair',
+      { ...ZETAMAC_DEFAULT_SETTINGS, addEnabled: false, addLeft: { min: -20, max: -3 } },
+    ],
+    [
+      'custom division only in the multiplicative pair',
+      { ...ZETAMAC_DEFAULT_SETTINGS, mulEnabled: false, mulRight: { min: 1, max: 8 } },
+    ],
     ['a short duration', { ...ZETAMAC_DEFAULT_SETTINGS, durationSeconds: 30 }],
     ['disabled addition', { ...ZETAMAC_DEFAULT_SETTINGS, addEnabled: false }],
     ['disabled subtraction', { ...ZETAMAC_DEFAULT_SETTINGS, subEnabled: false }],
@@ -62,8 +80,7 @@ describe('settingsFromFingerprint', () => {
   ] as const)('reproduces the same fingerprint for %s', (_label, settings) => {
     const restored = settingsFromFingerprint(fingerprint(settings));
     expect(zetamacSettingsSchema.safeParse(restored).success).toBe(true);
-    // The fingerprint is what groups games and drives the label, so an exact
-    // fingerprint match means an exact reconstruction for display.
+    expect(restored).toEqual(settings);
     expect(fingerprint(restored)).toBe(fingerprint(settings));
   });
 
@@ -82,8 +99,12 @@ describe('settingsFromFingerprint', () => {
     ['a colon-led segment', ':oops'],
     ['a range missing its second bound', 'add:2-100|sub:on|mul:off|div:on|t:120'],
     ['a malformed range', 'add:2-x2-100|sub:on|mul:off|div:on|t:120'],
+    ['an extra range', 'add:2-100x2-100x2-100'],
+    ['an invalid second range', 'mul:2-12x5-4'],
     ['an inverted range', 'add:100-2x2-100|sub:on|mul:off|div:on|t:120'],
     ['a non-numeric duration', 'add:off|sub:on|mul:off|div:on|t:soon'],
+    ['too long a duration', 't:3601'],
+    ['an unsafe range', 'add:0-1000001x0-3|sub:on|t:120'],
     ['a zero duration', 'add:off|sub:on|mul:off|div:on|t:0'],
   ] as const)('falls back to valid settings for %s', (_label, key) => {
     const restored = settingsFromFingerprint(key);

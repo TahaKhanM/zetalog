@@ -2,17 +2,10 @@
 
 import { useState } from 'react';
 
-import { MIN_PASSWORD_LENGTH, checkPassword, passwordStrength } from '@/lib/password';
+import { NewPasswordForm } from '@/app/_components/NewPasswordForm';
+import { useAuthAction } from '@/app/_components/useAuthAction';
 import { isCompleteCode, normaliseCode, signInErrorMessage } from '@/lib/signin';
 import { createClient } from '@/lib/supabase/browser';
-
-/**
- * Change (or first-time set) a password from `/account`, using the same
- * code-based recovery rails as the sign-in form: a code goes to the primary
- * email, the code proves control, then the session saves the new password.
- * No current-password step — control of the inbox is the stronger check, and
- * it works identically for OAuth-only accounts setting their first password.
- */
 
 type Step = 'idle' | 'code' | 'new-password' | 'done';
 
@@ -25,79 +18,36 @@ export function ChangePasswordForm({
 }): React.JSX.Element {
   const [step, setStep] = useState<Step>('idle');
   const [code, setCode] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-
+  const { busy, resending, run, fail, notice, feedback } = useAuthAction('0.6rem');
   const actionLabel = hasPassword ? 'Change password' : 'Set a password';
 
   async function sendCode(): Promise<void> {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    const supabase = createClient();
-    const { error: sendError } = await supabase.auth.resetPasswordForEmail(email);
-    setBusy(false);
-    if (sendError !== null) {
-      setError(signInErrorMessage('recovery-send', sendError));
+    const { error } = await createClient().auth.resetPasswordForEmail(email);
+    if (error !== null) {
+      fail(signInErrorMessage('recovery-send', error));
       return;
     }
     setCode('');
+    if (step === 'code') notice('New code sent.');
     setStep('code');
   }
 
   async function verifyCode(): Promise<void> {
-    setBusy(true);
-    setError(null);
-    const supabase = createClient();
-    const { error: verifyError } = await supabase.auth.verifyOtp({
-      email,
-      token: code,
-      type: 'recovery',
-    });
-    setBusy(false);
-    if (verifyError !== null) {
-      setError(signInErrorMessage('verify', verifyError));
+    if (!isCompleteCode(code)) return;
+    const { error } = await createClient().auth.verifyOtp({ email, token: code, type: 'recovery' });
+    if (error !== null) {
+      fail(signInErrorMessage('verify', error));
       return;
     }
-    setPassword('');
-    setConfirm('');
+    setCode('');
     setStep('new-password');
   }
 
-  async function saveNewPassword(): Promise<void> {
-    const policy = checkPassword(password);
-    if (!policy.ok || password !== confirm) return;
-    setBusy(true);
-    setError(null);
-    const supabase = createClient();
-    const { error: updateError } = await supabase.auth.updateUser({ password });
-    setBusy(false);
-    if (updateError !== null) {
-      setError(signInErrorMessage('update-password', updateError));
-      return;
-    }
-    setPassword('');
-    setConfirm('');
-    setStep('done');
+  async function savePassword(password: string): Promise<void> {
+    const { error } = await createClient().auth.updateUser({ password });
+    if (error !== null) fail(signInErrorMessage('update-password', error));
+    else setStep('done');
   }
-
-  const feedback = (
-    <>
-      {notice !== null && error === null ? (
-        <p className="meta" role="status" style={{ marginTop: '0.6rem' }}>
-          {notice}
-        </p>
-      ) : null}
-      {error !== null ? (
-        <p className="text-danger" role="alert" style={{ marginTop: '0.6rem' }}>
-          {error}
-        </p>
-      ) : null}
-    </>
-  );
 
   if (step === 'done') {
     return (
@@ -113,7 +63,7 @@ export function ChangePasswordForm({
         className="auth-form__stack"
         onSubmit={(event) => {
           event.preventDefault();
-          void verifyCode();
+          void run(verifyCode);
         }}
       >
         <p className="meta" style={{ margin: 0 }}>
@@ -127,6 +77,7 @@ export function ChangePasswordForm({
             autoComplete="one-time-code"
             placeholder="123456"
             required
+            readOnly={busy}
             value={code}
             onChange={(event) => {
               setCode(normaliseCode(event.target.value));
@@ -139,19 +90,15 @@ export function ChangePasswordForm({
             className="btn btn--primary btn--sm"
             disabled={busy || !isCompleteCode(code)}
           >
-            {busy ? 'Checking…' : 'Continue'}
+            {busy && !resending ? 'Checking…' : 'Continue'}
           </button>
           <button
             type="button"
             className="btn btn--ghost btn--sm"
             disabled={busy}
-            onClick={() => {
-              void sendCode().then(() => {
-                setNotice('New code sent.');
-              });
-            }}
+            onClick={() => void run(sendCode, 'resend')}
           >
-            Send a new code
+            {resending ? 'Sending new code…' : 'Send a new code'}
           </button>
         </div>
         {feedback}
@@ -160,69 +107,17 @@ export function ChangePasswordForm({
   }
 
   if (step === 'new-password') {
-    const policy = checkPassword(password);
-    const mismatch = confirm !== '' && password !== confirm;
-    const strength = password === '' ? null : passwordStrength(password);
     return (
-      <form
-        className="auth-form__stack"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void saveNewPassword();
-        }}
-      >
-        <label className="uni-filter">
-          <span className="uni-filter__label">New password</span>
-          <input
-            className="field"
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={MIN_PASSWORD_LENGTH}
-            value={password}
-            onChange={(event) => {
-              setPassword(event.target.value);
-            }}
-          />
-        </label>
-        {strength !== null ? (
-          <div className="strength" data-score={strength.score} role="status" aria-live="polite">
-            <span className="strength__track" aria-hidden="true">
-              <span className="strength__fill" />
-            </span>
-            <span className="strength__label">{strength.label}</span>
-          </div>
-        ) : null}
-        <p className="auth-form__hint">
-          At least {MIN_PASSWORD_LENGTH} characters. A few random words work well.
-        </p>
-        <label className="uni-filter">
-          <span className="uni-filter__label">Confirm password</span>
-          <input
-            className="field"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={confirm}
-            onChange={(event) => {
-              setConfirm(event.target.value);
-            }}
-          />
-        </label>
-        {mismatch ? (
-          <p className="auth-form__hint" role="alert">
-            The passwords don&apos;t match yet.
-          </p>
-        ) : null}
-        <button
-          type="submit"
-          className="btn btn--primary btn--sm"
-          disabled={busy || !policy.ok || password !== confirm}
-        >
-          {busy ? 'Saving…' : 'Save password'}
-        </button>
+      <div>
+        <NewPasswordForm
+          compact
+          busy={busy}
+          submitLabel="Save password"
+          busyLabel="Saving…"
+          onSave={(value) => void run(() => savePassword(value))}
+        />
         {feedback}
-      </form>
+      </div>
     );
   }
 
@@ -232,7 +127,7 @@ export function ChangePasswordForm({
         type="button"
         className="btn btn--ghost btn--sm"
         disabled={busy}
-        onClick={() => void sendCode()}
+        onClick={() => void run(sendCode)}
       >
         {busy ? 'Sending code…' : actionLabel}
       </button>

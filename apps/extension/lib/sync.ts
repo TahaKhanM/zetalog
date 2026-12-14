@@ -1,34 +1,20 @@
 import { z } from 'zod';
 
-import { type ApiClient } from './api.js';
-import { type StorageArea, type Store, type StoredGame } from './store.js';
+import type { ApiClient } from './api.js';
+import type { GameSync, StorageArea, Store, StoredGame } from './store.js';
 
-/**
- * The leaderboard sync queue and its drain.
- *
- * The queue is *derived* state: {@link reconcileQueue} rebuilds it from local
- * history on every drain, so backfill (upload every kept rankable game on first
- * link), incremental saves, restores, and removes all flow through one pure
- * function. {@link drainSync} then processes due entries against the API,
- * writing each server verdict back onto the game and rescheduling failures with
- * exponential backoff. All time and I/O are injected; the scheduling and
- * reconciliation logic are pure and exhaustively tested.
- */
+// Rebuild the pending operations from local history after every worker restart.
+// Only the retry schedule needs to survive separately.
 
-/** Versioned storage key for the persisted queue. */
 export const SYNC_QUEUE_KEY = 'zl:v1:syncQueue';
 
-/** First retry delay (1 min); subsequent delays grow by {@link BACKOFF_FACTOR}. */
+// Retry after 1, 5, 25 and then 120 minutes.
 export const BACKOFF_BASE_MS = 60_000;
-/** Geometric growth factor: 1 min → 5 min → 25 min → … */
 export const BACKOFF_FACTOR = 5;
-/** Retry delays are capped here (2 hours). */
 export const BACKOFF_CAP_MS = 2 * 60 * 60 * 1000;
 
-/** Whether a queued entry uploads a game or revokes a previously-uploaded one. */
 export type SyncKind = 'submit' | 'revoke' | 'restore';
 
-/** One pending sync operation. `attempts` is the number of failures so far. */
 export interface SyncEntry {
   readonly clientGameId: string;
   readonly kind: SyncKind;
@@ -43,60 +29,31 @@ const syncEntrySchema = z.object({
   nextAttemptAtMs: z.number(),
 });
 
-/**
- * The delay before retry number `attempts` (1-based: the delay after the first
- * failure is {@link BACKOFF_BASE_MS}), capped at {@link BACKOFF_CAP_MS}.
- */
+// attempts counts failures, starting at one.
 export function backoffDelayMs(attempts: number): number {
   const raw = BACKOFF_BASE_MS * BACKOFF_FACTOR ** (attempts - 1);
   return Math.min(raw, BACKOFF_CAP_MS);
 }
 
-/**
- * The sync operation a game currently warrants, or null if none.
- *
- * Submit: a kept rankable game that is neither uploaded nor permanently failed.
- * Restore: a previously revoked server row the user restored locally. Revoke:
- * an `uploaded` game the user removed. `revoked` itself is TERMINAL for a
- * removed game: the completed server-side removal must never re-derive another
- * revoke on later drains.
- */
 function desiredKind(game: StoredGame, userId?: string): SyncKind | null {
   if (userId !== undefined && game.ownerUserId !== userId) return null;
   const state = game.sync?.state;
-  // A server restore needs no raw telemetry, so it still works after an old
-  // uploaded/revoked stream has been retired locally.
-  if (game.status === 'kept' && state === 'revoked') return 'restore';
-  if (game.telemetryPruned === true) return null;
-  if (
-    game.status === 'kept' &&
-    game.rankableDuration !== null &&
-    state !== 'uploaded' &&
-    state !== 'failed' &&
-    state !== 'revoked'
-  ) {
-    return 'submit';
-  }
-  if (state === 'uploaded' && game.status === 'removed') {
-    return 'revoke';
-  }
-  return null;
+  // DELETE and PATCH use the game ID. Only the initial POST needs raw events.
+  // A pending POST may have succeeded before its response was lost.
+  if (game.status === 'removed' && (state === 'uploaded' || state === 'pending')) return 'revoke';
+  if (state === 'revoked' && (game.status === 'kept' || game.status === 'quarantined'))
+    return 'restore';
+  if (game.status !== 'kept') return null;
+  if (game.telemetryPruned || game.rankableDuration === null) return null;
+  return state === undefined || state === 'pending' ? 'submit' : null;
 }
 
-/** A reconciled entry paired with the game it acts on. */
 export interface ReconcileJob {
   readonly entry: SyncEntry;
   readonly game: StoredGame;
 }
 
-/**
- * Rebuild the queue from local history, pairing each entry with its game so the
- * drain never has to look a record back up. `attempts`/`nextAttemptAtMs` of
- * entries that still apply are preserved. A kept rankable game not yet uploaded
- * needs a submit; an uploaded game the user removed needs a revoke; everything
- * else (uploaded-and-kept, quarantined, capture-failed, permanently-failed, or
- * a removed game that never uploaded) needs nothing. Pure.
- */
+// Preserve backoff only if the same operation still applies to this game.
 export function reconcileJobs(
   games: readonly StoredGame[],
   queue: readonly SyncEntry[],
@@ -120,7 +77,6 @@ export function reconcileJobs(
   return jobs;
 }
 
-/** The reconciled queue entries alone (persistable form of {@link reconcileJobs}). */
 export function reconcileQueue(
   games: readonly StoredGame[],
   queue: readonly SyncEntry[],
@@ -130,17 +86,11 @@ export function reconcileQueue(
   return reconcileJobs(games, queue, nowMs, userId).map((job) => job.entry);
 }
 
-/** Persisted queue storage over a `browser.storage.local`-shaped area. */
 export interface SyncQueueStore {
   read(): Promise<SyncEntry[]>;
   write(entries: readonly SyncEntry[]): Promise<void>;
 }
 
-/**
- * Create the queue store. A corrupt persisted queue is treated as empty rather
- * than fatal — the queue is derivable from history, so the next
- * {@link reconcileQueue} rebuilds it (no telemetry is ever lost).
- */
 export function createSyncQueueStore(area: StorageArea): SyncQueueStore {
   return {
     async read() {
@@ -156,7 +106,6 @@ export function createSyncQueueStore(area: StorageArea): SyncQueueStore {
   };
 }
 
-/** Outcome tallies from one drain pass. */
 export interface DrainSummary {
   readonly processed: number;
   readonly uploaded: number;
@@ -167,22 +116,63 @@ export interface DrainSummary {
   readonly remaining: number;
 }
 
-/** The `listGames` + `markSync` slice of the store the drain writes through. */
 export type SyncStore = Pick<Store, 'listGames' | 'markSync'>;
 
-/** Dependencies for {@link drainSync}. */
 export interface SyncDeps {
-  readonly api: ApiClient;
+  readonly api: Pick<ApiClient, 'submitGame' | 'revokeGame' | 'restoreGame'>;
   readonly store: SyncStore;
   readonly queue: SyncQueueStore;
   readonly now: () => number;
-  /** Whether an account is currently linked; the drain no-ops when signed out. */
   readonly isLinked: () => Promise<boolean>;
   readonly userId?: () => Promise<string | null>;
 }
 
-/** What to do with an entry after attempting it. */
-type EntryAction = 'done' | 'retry' | 'auth-stop';
+type Completion = 'uploaded' | 'revoked' | 'failed';
+type EntryAction = Completion | 'retry' | 'auth-stop';
+
+async function runJob(
+  { api, store }: SyncDeps,
+  { entry, game }: ReconcileJob,
+): Promise<EntryAction> {
+  const { kind, clientGameId: id } = entry;
+
+  // A job is complete only once its result survives a worker restart.
+  async function commit(
+    sync: (GameSync & { state: Completion }) | undefined,
+  ): Promise<EntryAction> {
+    const saved = await store.markSync(id, sync);
+    if (!saved.ok || saved.value === null) return 'retry';
+    return sync?.state ?? 'revoked';
+  }
+
+  if (kind === 'revoke') {
+    const result = await api.revokeGame(id);
+    if (result.ok) return commit({ state: 'revoked' });
+    if (result.error.kind === 'not-found') {
+      // An unconfirmed upload may never have reached the server. Keep its events for a later POST.
+      return commit(game.sync?.state === 'pending' ? undefined : { state: 'revoked' });
+    }
+    return result.error.kind === 'auth' ? 'auth-stop' : 'retry';
+  }
+
+  // Leave a restore marked revoked until PATCH succeeds, so retries never POST it.
+  if (kind === 'submit' && game.sync === undefined) {
+    const pending = await store.markSync(id, { state: 'pending' });
+    if (!pending.ok || pending.value?.status !== 'kept') return 'retry';
+  }
+  const request = kind === 'submit' ? api.submitGame(game.record) : api.restoreGame(id);
+  const result = await request;
+  if (result.ok) {
+    const { outcome, serverScore } = result.value;
+    return commit({ state: 'uploaded', outcome, serverScore });
+  }
+  const failure = result.error.kind;
+  if (failure === 'auth') return 'auth-stop';
+  if (failure === 'not-rankable' || failure === 'bad-request' || failure === 'not-found') {
+    return commit({ state: 'failed' });
+  }
+  return 'retry';
+}
 
 const EMPTY: DrainSummary = {
   processed: 0,
@@ -194,14 +184,7 @@ const EMPTY: DrainSummary = {
   remaining: 0,
 };
 
-/**
- * Reconcile the queue against local history, then process every due entry
- * against the API. On success the server verdict is written back onto the game;
- * permanent failures (`not-rankable`, `bad-request`) mark the game failed;
- * transient failures (`rate-limited`, `network`, `server`) reschedule with
- * backoff; an auth failure stops the pass and leaves the rest of the queue
- * intact for after the next link/refresh.
- */
+// Authentication failures pause the whole queue until the next sign-in.
 export async function drainSync(deps: SyncDeps): Promise<DrainSummary> {
   if (!(await deps.isLinked())) return EMPTY;
 
@@ -214,107 +197,34 @@ export async function drainSync(deps: SyncDeps): Promise<DrainSummary> {
   const now = deps.now();
   const jobs = reconcileJobs(listed.value, await deps.queue.read(), now, userId ?? undefined);
 
-  // Show a "pending" chip the moment a game is queued for its first upload —
-  // or for a re-upload after its previous submission was revoked and the game
-  // restored (the stale "Revoked" chip flips to "Syncing…").
-  for (const { entry, game } of jobs) {
-    if (
-      (entry.kind === 'submit' || entry.kind === 'restore') &&
-      (game.sync === undefined || game.sync.state === 'revoked')
-    ) {
-      await deps.store.markSync(entry.clientGameId, { state: 'pending' });
-    }
-  }
-
-  let uploaded = 0;
-  let revoked = 0;
-  let failed = 0;
-  let retryScheduled = 0;
-  let processed = 0;
+  const counts = { uploaded: 0, revoked: 0, failed: 0, retryScheduled: 0, processed: 0 };
   let authFailed = false;
   const remaining: SyncEntry[] = [];
 
-  for (const { entry, game } of jobs) {
+  for (const job of jobs) {
+    const { entry } = job;
     if (authFailed || entry.nextAttemptAtMs > now) {
       remaining.push(entry);
       continue;
     }
-    processed += 1;
-
-    let action: EntryAction;
-    if (entry.kind === 'submit') {
-      const result = await deps.api.submitGame(game.record);
-      if (result.ok) {
-        await deps.store.markSync(entry.clientGameId, {
-          state: 'uploaded',
-          outcome: result.value.outcome,
-          serverScore: result.value.serverScore,
-        });
-        uploaded += 1;
-        action = 'done';
-      } else if (result.error.kind === 'auth') {
-        action = 'auth-stop';
-      } else if (result.error.kind === 'not-rankable' || result.error.kind === 'bad-request') {
-        await deps.store.markSync(entry.clientGameId, { state: 'failed' });
-        failed += 1;
-        action = 'done';
-      } else {
-        action = 'retry';
-      }
-    } else if (entry.kind === 'restore') {
-      const result = await deps.api.restoreGame(entry.clientGameId);
-      if (result.ok) {
-        await deps.store.markSync(entry.clientGameId, {
-          state: 'uploaded',
-          outcome: result.value.outcome,
-          serverScore: result.value.serverScore,
-        });
-        uploaded += 1;
-        action = 'done';
-      } else if (result.error.kind === 'auth') {
-        action = 'auth-stop';
-      } else if (result.error.kind === 'not-found') {
-        await deps.store.markSync(entry.clientGameId, { state: 'failed' });
-        failed += 1;
-        action = 'done';
-      } else {
-        action = 'retry';
-      }
-    } else {
-      const result = await deps.api.revokeGame(entry.clientGameId);
-      if (result.ok || result.error.kind === 'not-found') {
-        // Terminalize: without this the game would stay 'uploaded' and every
-        // later drain (the 1-minute alarm included) would re-derive the revoke
-        // and re-fire the DELETE forever. A 404 means the server already has
-        // nothing to remove — equally final.
-        await deps.store.markSync(entry.clientGameId, { state: 'revoked' });
-        revoked += 1;
-        action = 'done';
-      } else if (result.error.kind === 'auth') {
-        action = 'auth-stop';
-      } else {
-        action = 'retry';
-      }
-    }
-
+    counts.processed += 1;
+    const action = await runJob(deps, job);
     if (action === 'retry') {
       const attempts = entry.attempts + 1;
-      remaining.push({ ...entry, attempts, nextAttemptAtMs: now + backoffDelayMs(attempts) });
-      retryScheduled += 1;
+      remaining.push({
+        ...entry,
+        attempts,
+        nextAttemptAtMs: deps.now() + backoffDelayMs(attempts),
+      });
+      counts.retryScheduled += 1;
     } else if (action === 'auth-stop') {
       remaining.push(entry);
       authFailed = true;
+    } else {
+      counts[action] += 1;
     }
   }
 
   await deps.queue.write(remaining);
-  return {
-    processed,
-    uploaded,
-    revoked,
-    failed,
-    retryScheduled,
-    authFailed,
-    remaining: remaining.length,
-  };
+  return { ...counts, authFailed, remaining: remaining.length };
 }

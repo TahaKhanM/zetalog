@@ -1,8 +1,8 @@
 import { ZETAMAC_DEFAULT_SETTINGS, err, ok, type GameRecord, type Result } from '@zetalog/shared';
 import { describe, expect, it } from 'vitest';
 
-import { type ApiClient, type ApiError, type SubmitSuccess } from './api.js';
-import { singleFlight } from './single-flight.js';
+import type { ApiError, SubmitSuccess } from './api.js';
+import { createSerialQueue } from './single-flight.js';
 import { createStore, type StorageArea, type StoredGame } from './store.js';
 import {
   BACKOFF_CAP_MS,
@@ -13,6 +13,7 @@ import {
   reconcileJobs,
   reconcileQueue,
   type SyncEntry,
+  type SyncDeps,
 } from './sync.js';
 
 const GAMES_KEY = 'zl:v1:games';
@@ -64,7 +65,7 @@ function fakeApi(handlers: {
   submit?: (r: GameRecord) => Result<SubmitSuccess, ApiError>;
   revoke?: (id: string) => Result<null, ApiError>;
   restore?: (id: string) => Result<SubmitSuccess, ApiError>;
-}): ApiClient & { submitted: string[]; revoked: string[]; restored: string[] } {
+}): SyncDeps['api'] & { submitted: string[]; revoked: string[]; restored: string[] } {
   const submitted: string[] = [];
   const revoked: string[] = [];
   const restored: string[] = [];
@@ -88,21 +89,12 @@ function fakeApi(handlers: {
         handlers.restore?.(id) ?? ok({ id, outcome: 'accepted' as const, serverScore: 30 }),
       );
     },
-    startChallenge: () =>
-      Promise.resolve(
-        ok({ challengeId: '44444444-4444-4444-8444-444444444444', nonce: 'zlc_nonce-123456789' }),
-      ),
-    revokeSession: () => Promise.resolve(ok(null)),
-    revokeCredential: () => Promise.resolve(ok(null)),
-    getProfile: () => Promise.resolve(ok({ leaderboardOptOut: false })),
-    setLeaderboardOptOut: () => Promise.resolve(ok(null)),
-    listGames: () => Promise.resolve(ok([])),
   };
 }
 
 function deps(
   area: StorageArea,
-  api: ApiClient,
+  api: SyncDeps['api'],
   over: { now?: () => number; linked?: boolean } = {},
 ) {
   const store = createStore(area);
@@ -235,9 +227,6 @@ describe('drainSync', () => {
     expect(failed.authFailed).toBe(true);
     expect(expiredApi.submitted).toEqual([A]);
 
-    // Terminal auth clears only sync metadata. It deliberately preserves the
-    // owner captured before expiry, so a subsequent link cannot cross accounts.
-    expect((await store.clearAllSync()).ok).toBe(true);
     const differentAccountApi = fakeApi({});
     const relinked = await drainSync({
       ...deps(area, differentAccountApi),
@@ -301,6 +290,7 @@ describe('drainSync', () => {
     const games = area.data[GAMES_KEY] as StoredGame[];
     expect(games.every((g) => g.sync?.state === 'uploaded')).toBe(true);
     expect(games.every((g) => g.sync?.serverScore === 29)).toBe(true);
+    expect(games.every((g) => g.verifiedScore === 29)).toBe(true);
     expect(area.data[SYNC_QUEUE_KEY]).toEqual([]);
   });
 
@@ -322,82 +312,78 @@ describe('drainSync', () => {
     });
   });
 
-  it('marks a game failed on a permanent rejection and drops it from the queue', async () => {
+  it.each(['bad-request', 'not-rankable'] as const)(
+    'drops a permanent %s rejection',
+    async (kind) => {
+      const area = fakeArea({ [GAMES_KEY]: [game(A)] });
+      const api = fakeApi({ submit: () => err({ kind }) });
+      expect((await drainSync(deps(area, api))).failed).toBe(1);
+      expect((area.data[GAMES_KEY] as StoredGame[])[0]?.sync?.state).toBe('failed');
+      expect(area.data[SYNC_QUEUE_KEY]).toEqual([]);
+    },
+  );
+
+  it.each(['pending', 'uploaded'] as const)('retries a rejected %s write', async (state) => {
     const area = fakeArea({ [GAMES_KEY]: [game(A)] });
-    const api = fakeApi({ submit: () => err({ kind: 'not-rankable' }) });
-
-    const summary = await drainSync(deps(area, api));
-
-    expect(summary.failed).toBe(1);
-    expect((area.data[GAMES_KEY] as StoredGame[])[0]?.sync?.state).toBe('failed');
-    expect(area.data[SYNC_QUEUE_KEY]).toEqual([]);
-  });
-
-  it('also marks failed on a bad-request', async () => {
-    const area = fakeArea({ [GAMES_KEY]: [game(A)] });
-    const api = fakeApi({ submit: () => err({ kind: 'bad-request' }) });
-    const summary = await drainSync(deps(area, api));
-    expect(summary.failed).toBe(1);
-  });
-
-  it('revokes an uploaded-then-removed game and marks it terminally revoked', async () => {
-    const removed = game(R, { status: 'removed', sync: { state: 'uploaded' } });
-    const area = fakeArea({ [GAMES_KEY]: [removed] });
     const api = fakeApi({});
+    const d = deps(area, api);
+    const mark = d.store.markSync.bind(d.store);
+    d.store.markSync = (id, sync) =>
+      sync?.state === state
+        ? Promise.resolve(err({ reason: 'write-failed', detail: 'quota' }))
+        : mark(id, sync);
+    expect(await drainSync(d)).toMatchObject({ uploaded: 0, retryScheduled: 1, remaining: 1 });
+    expect(api.submitted).toEqual(state === 'pending' ? [] : [A]);
+    expect(await d.queue.read()).toMatchObject([{ clientGameId: A, attempts: 1 }]);
+  });
 
-    const summary = await drainSync(deps(area, api));
+  it.each([
+    ['pending', 404, 'submit'],
+    ['pending', 200, 'restore'],
+    ['uploaded', 404, 'restore'],
+    ['uploaded', 200, 'restore'],
+  ] as const)('uses %s and DELETE %i to choose %s on undo', async (state, status, operation) => {
+    const removed = game(R, { status: 'removed', sync: { state } });
+    const other = game(A, { sync: { state: 'uploaded' } });
+    const area = fakeArea({ [GAMES_KEY]: [removed, other] });
+    const api = fakeApi({ revoke: () => (status === 404 ? err({ kind: 'not-found' }) : ok(null)) });
+    const d = deps(area, api);
 
+    expect((await drainSync(d)).revoked).toBe(1);
+    expect(await drainSync(d)).toMatchObject({ processed: 0, remaining: 0 });
     expect(api.revoked).toEqual([R]);
-    expect(summary.revoked).toBe(1);
-    expect(area.data[SYNC_QUEUE_KEY]).toEqual([]);
-    expect((area.data[GAMES_KEY] as StoredGame[])[0]?.sync).toEqual({ state: 'revoked' });
+    const games = area.data[GAMES_KEY] as StoredGame[];
+    expect(games[0]?.sync).toEqual(operation === 'submit' ? undefined : { state: 'revoked' });
+    expect(games[1]).toEqual(other);
+
+    await d.store.restore(R);
+    expect((await drainSync(d)).uploaded).toBe(1);
+    expect(api.submitted).toEqual(operation === 'submit' ? [R] : []);
+    expect(api.restored).toEqual(operation === 'restore' ? [R] : []);
+    expect((area.data[GAMES_KEY] as StoredGame[])[0]?.sync?.state).toBe('uploaded');
+    expect(await d.queue.read()).toEqual([]);
   });
 
-  it('treats a revoke 404 as done and still terminalizes the sync state', async () => {
-    const removed = game(R, { status: 'removed', sync: { state: 'uploaded' } });
-    const area = fakeArea({ [GAMES_KEY]: [removed] });
-    const api = fakeApi({ revoke: () => err({ kind: 'not-found' }) });
-    const summary = await drainSync(deps(area, api));
-    expect(summary.revoked).toBe(1);
-    expect(area.data[SYNC_QUEUE_KEY]).toEqual([]);
-    expect((area.data[GAMES_KEY] as StoredGame[])[0]?.sync).toEqual({ state: 'revoked' });
-  });
-
-  it('never re-fires a completed revoke: a second drain issues no request', async () => {
-    const removed = game(R, { status: 'removed', sync: { state: 'uploaded' } });
-    const area = fakeArea({ [GAMES_KEY]: [removed] });
-    const api = fakeApi({});
+  it('preserves a reviewed game through removal, backfill and offline restore', async () => {
+    const reviewed = game(R, {
+      status: 'quarantined',
+      sync: { state: 'uploaded', outcome: 'rejected' },
+    });
+    const removed = game(R, {
+      status: 'removed',
+      sync: { state: 'revoked', outcome: 'user_removed' },
+    });
+    const area = fakeArea({ [GAMES_KEY]: [reviewed] });
+    const api = fakeApi({ restore: (id) => ok({ id, outcome: 'rejected', serverScore: 30 }) });
     const d = deps(area, api);
-
-    await drainSync(d); // revoke succeeds
-    const second = await drainSync(d); // the 1-minute alarm re-fires
-
-    expect(api.revoked).toEqual([R]); // exactly one DELETE, ever
-    expect(second.processed).toBe(0);
-    expect(second.remaining).toBe(0);
-    expect(area.data[SYNC_QUEUE_KEY]).toEqual([]);
-  });
-
-  it('calls the server restore operation for a restored revoked game', async () => {
-    const removed = game(R, { status: 'removed', sync: { state: 'uploaded' } });
-    const area = fakeArea({ [GAMES_KEY]: [removed] });
-    const api = fakeApi({});
-    const d = deps(area, api);
-
-    await drainSync(d); // revoke completes -> sync.state 'revoked'
-
-    // The user restores the game (store.restore flips removed -> kept).
-    const store = createStore(area);
-    await store.restore(R);
-
-    const summary = await drainSync(d);
-
-    expect(api.submitted).toEqual([]);
+    await d.store.remove(R);
+    expect((await drainSync(d)).revoked).toBe(1);
+    await d.store.importBackfill([removed]);
+    expect(await d.store.restore(R)).toMatchObject({ value: { status: 'quarantined' } });
+    await d.store.importBackfill([removed]);
+    expect((await drainSync(d)).uploaded).toBe(1);
     expect(api.restored).toEqual([R]);
-    expect(summary.uploaded).toBe(1);
-    const row = (area.data[GAMES_KEY] as StoredGame[])[0];
-    expect(row?.sync?.state).toBe('uploaded');
-    expect(area.data[SYNC_QUEUE_KEY]).toEqual([]);
+    expect(api.submitted).toEqual([]);
   });
 
   it('stops on an auth failure during restore and keeps the job queued', async () => {
@@ -416,25 +402,52 @@ describe('drainSync', () => {
     const area = fakeArea({ [GAMES_KEY]: [restored] });
     const api = fakeApi({ restore: () => err({ kind: 'not-found' }) });
 
-    const summary = await drainSync(deps(area, api));
-
-    expect(summary.failed).toBe(1);
+    const d = deps(area, api);
+    expect((await drainSync(d)).failed).toBe(1);
+    expect((await drainSync(d)).processed).toBe(0);
+    expect(api.restored).toEqual([R]);
+    expect(api.submitted).toEqual([]);
     expect((area.data[GAMES_KEY] as StoredGame[])[0]?.sync).toEqual({ state: 'failed' });
     expect(area.data[SYNC_QUEUE_KEY]).toEqual([]);
   });
 
-  it('reschedules a transient restore failure', async () => {
-    const restored = game(R, { status: 'kept', sync: { state: 'revoked' } });
-    const area = fakeArea({ [GAMES_KEY]: [restored] });
-    const api = fakeApi({ restore: () => err({ kind: 'network' }) });
+  it.each([true, false])(
+    'retries the restore after backoff (pruned = %s)',
+    async (telemetryPruned) => {
+      const restored = game(R, { telemetryPruned, sync: { state: 'revoked' } });
+      const area = fakeArea({ [GAMES_KEY]: [restored] });
+      let now = 10_000;
+      const api = fakeApi({
+        restore: (id) =>
+          now === 10_000
+            ? err({ kind: 'network' })
+            : ok({ id, outcome: 'accepted', serverScore: 30 }),
+      });
+      const d = deps(area, api, { now: () => now });
 
-    const summary = await drainSync(deps(area, api));
+      expect((await drainSync(d)).retryScheduled).toBe(1);
+      expect(await d.queue.read()).toMatchObject([{ kind: 'restore', attempts: 1 }]);
+      expect((await drainSync(d)).processed).toBe(0);
+      now += 60_000;
+      expect((await drainSync(d)).uploaded).toBe(1);
+      expect(api.restored).toEqual([R, R]);
+      expect(api.submitted).toEqual([]);
+      expect(await d.queue.read()).toEqual([]);
+    },
+  );
 
-    expect(summary.retryScheduled).toBe(1);
-    expect((area.data[SYNC_QUEUE_KEY] as SyncEntry[])[0]).toMatchObject({
-      kind: 'restore',
-      attempts: 1,
+  it('can remove a server game after its local events have been pruned', async () => {
+    const removed = game(R, {
+      status: 'removed',
+      sync: { state: 'uploaded' },
+      telemetryPruned: true,
     });
+    const area = fakeArea({ [GAMES_KEY]: [removed] });
+    const api = fakeApi({});
+    const d = deps(area, api);
+    expect((await drainSync(d)).revoked).toBe(1);
+    expect((await drainSync(d)).processed).toBe(0);
+    expect(api.revoked).toEqual([R]);
   });
 
   it('reschedules a transient revoke failure', async () => {
@@ -490,16 +503,21 @@ describe('drainSync', () => {
     expect((area.data[GAMES_KEY] as StoredGame[])[0]?.sync?.outcome).toBe('quarantined');
   });
 
-  it('single-flight: two simultaneous drain triggers share one underlying pass', async () => {
+  it('processes a removal requested while its upload is in flight', async () => {
     const area = fakeArea({ [GAMES_KEY]: [game(A)] });
     const api = fakeApi({});
     const d = deps(area, api);
-    const drain = singleFlight(() => drainSync(d));
+    const queue = createSerialQueue();
+    const drain = () => queue(() => drainSync(d));
+    let removal: ReturnType<typeof drain> | undefined;
+    api.submitGame = async () => {
+      await d.store.remove(A);
+      removal = drain();
+      return ok({ id: A, outcome: 'accepted', serverScore: 30 });
+    };
 
-    const [first, second] = await Promise.all([drain(), drain()]);
-
-    expect(api.submitted).toEqual([A]); // the API was hit exactly once
-    expect(first).toBe(second); // both callers observed the same pass
-    expect(first.uploaded).toBe(1);
+    expect((await drain()).uploaded).toBe(1);
+    expect(await removal).toMatchObject({ revoked: 1 });
+    expect(api.revoked).toEqual([A]);
   });
 });

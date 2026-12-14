@@ -1,35 +1,42 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** Absolute path to the recon fixtures captured from arithmetic.zetamac.com. */
-const FIXTURES_DIR = join(import.meta.dirname, 'fixtures');
+import { ZETAMAC_DEFAULT_SETTINGS, fingerprint } from '@zetalog/shared';
+import type { StoredGame } from '../lib/store.js';
 
-/** Read a fixture file's text by name (e.g. `zetamac-game-page.html`). */
-export function readFixture(name: string): string {
-  return readFileSync(join(FIXTURES_DIR, name), 'utf8');
-}
+// Minimal DOM from arithmetic.zetamac.com, observed 20 July 2026.
+// The inline init call stays inert so tests can control each DOM update.
+const gameHtml = readFileSync(join(import.meta.dirname, 'fixtures/zetamac-game-page.html'), 'utf8');
 
-/** The live game-page DOM as captured during recon — ground truth for selectors. */
-export function gamePageHtml(): string {
-  return readFixture('zetamac-game-page.html');
-}
-
-/** Parse an HTML string into a full `Document` (jsdom), as the content script sees it. */
-export function parseHtml(html: string): Document {
-  return new DOMParser().parseFromString(html, 'text/html');
-}
-
-/** The parsed game-page document, ready for selector/wiring tests. */
 export function gamePageDocument(): Document {
-  return parseHtml(gamePageHtml());
+  return new DOMParser().parseFromString(gameHtml, 'text/html');
 }
 
-/**
- * Render the live game page into a document (the global jsdom document by
- * default) so wiring tests can attach real MutationObservers and dispatch
- * real `input` events. The inline module script is inert but its text — the
- * `init({...})` settings — is preserved for the parser to read.
- */
 export function mountGamePage(doc: Document = document): void {
-  doc.documentElement.innerHTML = parseHtml(gamePageHtml()).documentElement.innerHTML;
+  doc.documentElement.innerHTML = gamePageDocument().documentElement.innerHTML;
+}
+
+export const NOW = 1_700_000_000_000;
+
+export function game({
+  score = 50,
+  ...overrides
+}: Partial<StoredGame> & { score?: number } = {}): StoredGame {
+  return {
+    record: {
+      id: crypto.randomUUID(),
+      startedAtMs: NOW - 120_000,
+      playedMs: 120_000,
+      settings: ZETAMAC_DEFAULT_SETTINGS,
+      events: [],
+      claimedScore: score,
+    },
+    verifiedScore: score,
+    fingerprint: fingerprint(ZETAMAC_DEFAULT_SETTINGS),
+    rankableDuration: 120,
+    ownerUserId: 'player',
+    status: 'kept',
+    savedAtMs: NOW,
+    ...overrides,
+  };
 }

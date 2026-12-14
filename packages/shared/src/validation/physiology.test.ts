@@ -5,7 +5,16 @@ import type { ProblemOutcome, RecomputedScore } from '../score';
 import { checkPhysiology, coefficientOfVariation } from './physiology';
 
 function outcome(solveMs: number): ProblemOutcome {
-  return { text: '3 + 4 = ', shownAt: 0, acceptedAt: solveMs, solveMs, verified: true };
+  return {
+    text: '3 + 4 = ',
+    problem: { left: 3, op: '+', right: 4 },
+    answer: 7,
+    corrections: 0,
+    shownAt: 0,
+    acceptedAt: solveMs,
+    solveMs,
+    verified: true,
+  };
 }
 
 function recomputed(overrides: Partial<RecomputedScore>): RecomputedScore {
@@ -20,6 +29,10 @@ function recomputed(overrides: Partial<RecomputedScore>): RecomputedScore {
 }
 
 describe('coefficientOfVariation', () => {
+  it('rejects a missing sample', () => {
+    expect(() => coefficientOfVariation([])).toThrow(RangeError);
+  });
+
   it('is zero for a constant series', () => {
     expect(coefficientOfVariation([100, 100, 100])).toBe(0);
   });

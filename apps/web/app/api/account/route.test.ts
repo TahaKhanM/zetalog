@@ -12,8 +12,8 @@ function request(body: unknown): Request {
 
 function deps(over: Partial<AccountDeleteDeps> = {}): AccountDeleteDeps {
   return {
-    authenticate: vi.fn(async () => Promise.resolve('user-1')),
-    deleteAccount: vi.fn(async () => Promise.resolve(true)),
+    authenticate: vi.fn(() => Promise.resolve('user-1')),
+    deleteAccount: vi.fn(() => Promise.resolve(true)),
     ...over,
   };
 }
@@ -22,13 +22,13 @@ describe('DELETE /api/account', () => {
   it('requires authentication', async () => {
     const response = await handleAccountDelete(
       request({ confirmation: 'DELETE' }),
-      deps({ authenticate: vi.fn(async () => Promise.resolve(null)) }),
+      deps({ authenticate: vi.fn(() => Promise.resolve(null)) }),
     );
     expect(response.status).toBe(401);
   });
 
   it('requires an explicit destructive confirmation', async () => {
-    const deleteAccount = vi.fn(async () => Promise.resolve(true));
+    const deleteAccount = vi.fn(() => Promise.resolve(true));
     const response = await handleAccountDelete(
       request({ confirmation: 'no' }),
       deps({ deleteAccount }),
@@ -38,7 +38,7 @@ describe('DELETE /api/account', () => {
   });
 
   it('deletes the authenticated account and returns 200', async () => {
-    const deleteAccount = vi.fn(async () => Promise.resolve(true));
+    const deleteAccount = vi.fn(() => Promise.resolve(true));
     const response = await handleAccountDelete(
       request({ confirmation: 'DELETE' }),
       deps({ deleteAccount }),

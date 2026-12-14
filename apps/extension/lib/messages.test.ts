@@ -49,9 +49,15 @@ describe('bgRequestSchema', () => {
   });
 
   it('accepts profile read and privacy requests', () => {
-    expect(bgRequestSchema.safeParse({ type: 'zl-get-profile' }).success).toBe(true);
-    expect(bgRequestSchema.safeParse({ type: 'zl-set-privacy', optOut: true }).success).toBe(true);
-    expect(bgRequestSchema.safeParse({ type: 'zl-set-privacy' }).success).toBe(false);
+    expect(bgRequestSchema.safeParse({ type: 'zl-get-profile', userId: 'player' }).success).toBe(
+      true,
+    );
+    expect(
+      bgRequestSchema.safeParse({ type: 'zl-set-privacy', userId: 'player', optOut: true }).success,
+    ).toBe(true);
+    expect(bgRequestSchema.safeParse({ type: 'zl-set-privacy', userId: 'player' }).success).toBe(
+      false,
+    );
   });
 
   it('accepts a backfill request', () => {

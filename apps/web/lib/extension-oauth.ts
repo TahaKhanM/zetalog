@@ -1,10 +1,5 @@
 import { z } from 'zod';
 
-/**
- * Chrome exposes extension OAuth callbacks at this exact origin shape. Keeping
- * the extension id in the server environment lets releases rotate it without
- * accepting arbitrary Chromium-app redirects.
- */
 const chromiumAppRedirectPattern = /^https:\/\/[a-p]{32}\.chromiumapp\.org\/zetalog-link$/;
 
 export const pkceChallengeSchema = z.string().regex(/^[A-Za-z0-9_-]{43,128}$/);

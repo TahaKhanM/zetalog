@@ -7,20 +7,10 @@ import {
   slowestSolves,
   solvedProblems,
   weakestBuckets,
-} from './analysis';
-import type { GameEvent } from './schemas';
+  type GameEvent,
+} from './index';
 
-/**
- * Fixture: a four-problem game covering every operation, with one correction
- * (backspace) on the division and one unverified (mismatched) answer that the
- * analysis must ignore.
- *
- *   3 + 4   → solved in 450ms, clean
- *   52 – 9  → solved in 1200ms, clean          (43: borrow, 2 < 9)
- *   12 × 7  → solved in 2600ms, clean          (84)
- *   84 ÷ 12 → solved in 3400ms, one correction (7: typed "9", backspaced, "7")
- *   6 + 1   → answer mismatch, must be ignored
- */
+// Division has one correction. The final answer disagrees with the input.
 const richGame: GameEvent[] = [
   { kind: 'problem', at: 0, text: '3 + 4' },
   { kind: 'input', at: 400, value: '7' },
@@ -185,16 +175,45 @@ describe('factStats', () => {
 });
 
 describe('skillBuckets', () => {
+  it('detects carrying and borrowing above the units column', () => {
+    const solves = solvedProblems([
+      { kind: 'problem', at: 0, text: '60 + 50' },
+      { kind: 'input', at: 400, value: '110' },
+      { kind: 'accepted', at: 420, answer: 110 },
+      { kind: 'problem', at: 500, text: '110 – 60' },
+      { kind: 'input', at: 1100, value: '50' },
+      { kind: 'accepted', at: 1120, answer: 50 },
+    ]);
+    expect(skillBuckets(solves).map((bucket) => bucket.key)).toEqual(['add-carry', 'sub-borrow']);
+  });
+
+  it('keeps signed problems and out-of-table factors out of the labelled drills', () => {
+    const solves = [
+      ['-2 + 3', 1],
+      ['2 - 3', -1],
+      ['3 + -2', 1],
+      ['1 × 6', 6],
+      ['14 × 2', 28],
+      ['6 ÷ 1', 6],
+      ['28 ÷ 14', 2],
+    ] as const;
+    const problems = solves.flatMap(([text, answer]) =>
+      solvedProblems([
+        { kind: 'problem', at: 0, text },
+        { kind: 'input', at: 400, value: String(answer) },
+        { kind: 'accepted', at: 410, answer },
+      ]),
+    );
+    expect(problems).toHaveLength(solves.length);
+    expect(skillBuckets(problems)).toEqual([]);
+  });
+
   it('classifies carries, borrows, and large/small times tables', () => {
     const buckets = skillBuckets(solvedProblems(richGame));
     const byKey = new Map(buckets.map((bucket) => [bucket.key, bucket]));
-    // 3 + 4: units 3+4 < 10 → plain addition.
     expect(byKey.get('add-plain')?.solved).toBe(1);
-    // 52 − 9: units 2 < 9 → borrow.
     expect(byKey.get('sub-borrow')?.solved).toBe(1);
-    // 12 × 7: left 12 ≥ 7 → large table.
     expect(byKey.get('mul-large')?.solved).toBe(1);
-    // 84 ÷ 12: divisor 12 ≥ 7 → large divisor.
     expect(byKey.get('div-large')?.solved).toBe(1);
     expect(byKey.has('add-carry')).toBe(false);
   });

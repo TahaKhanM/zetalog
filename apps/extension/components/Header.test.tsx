@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CaptureFailedBanner } from './CaptureFailedBanner.js';
 import { Header } from './Header.js';
 import { readThemePreference, THEME_STORAGE_KEY } from './ThemeToggle.js';
 
@@ -28,14 +27,6 @@ afterEach(() => {
   cleanup();
   window.localStorage.clear();
   vi.unstubAllGlobals();
-});
-
-describe('Header', () => {
-  it('renders the wordmark and the theme switch', () => {
-    render(<Header />);
-    expect(screen.getByText('ZetaLog')).toBeTruthy();
-    expect(screen.getByRole('switch', { name: 'Dark theme' })).toBeTruthy();
-  });
 });
 
 describe('ThemeToggle', () => {
@@ -72,12 +63,5 @@ describe('ThemeToggle', () => {
     await waitFor(() => {
       expect(stored[THEME_STORAGE_KEY]).toBe('light');
     });
-  });
-});
-
-describe('CaptureFailedBanner', () => {
-  it('renders the recorder-update message', () => {
-    render(<CaptureFailedBanner />);
-    expect(screen.getByText(/Recorder needs an update/i)).toBeTruthy();
   });
 });

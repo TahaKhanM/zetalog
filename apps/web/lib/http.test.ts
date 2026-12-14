@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { clientIpFrom, readJsonBody } from './http';
+import { clientIpFrom, readBearerToken, readJsonBody } from './http';
 
 describe('clientIpFrom', () => {
   it("takes the first client entry of Vercel's trusted forwarding header", () => {
@@ -36,7 +36,32 @@ describe('clientIpFrom', () => {
   });
 });
 
+it('accepts a case-insensitive bearer scheme and one token', () => {
+  const token = (authorization: string) =>
+    readBearerToken(new Request('http://localhost/', { headers: { authorization } }));
+  expect(token('bearer  abc')).toBe('abc');
+  expect(token('Bearer abc xyz')).toBeNull();
+});
+
 describe('readJsonBody', () => {
+  it('decodes split UTF-8 characters and counts bytes at the limit', async () => {
+    const bytes = new TextEncoder().encode('"÷"');
+    const request = () =>
+      new Request('http://localhost/', {
+        method: 'POST',
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.slice(0, 2));
+            controller.enqueue(bytes.slice(2));
+            controller.close();
+          },
+        }),
+        duplex: 'half',
+      } as RequestInit);
+    expect(await readJsonBody(request(), 4)).toEqual({ ok: true, value: '÷' });
+    expect(await readJsonBody(request(), 3)).toEqual({ ok: false, reason: 'payload-too-large' });
+  });
+
   it('parses a bounded JSON stream', async () => {
     await expect(
       readJsonBody(new Request('http://localhost/', { method: 'POST', body: '{"ok":true}' }), 64),
@@ -62,6 +87,11 @@ describe('readJsonBody', () => {
   });
 
   it('rejects empty and malformed JSON', async () => {
+    const invalidUtf8 = new Request('http://localhost/', {
+      method: 'POST',
+      body: new Uint8Array([34, 255, 34]),
+    });
+    expect(await readJsonBody(invalidUtf8)).toEqual({ ok: false, reason: 'invalid-json' });
     await expect(readJsonBody(new Request('http://localhost/'), 10)).resolves.toEqual({
       ok: false,
       reason: 'invalid-json',

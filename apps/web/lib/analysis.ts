@@ -11,12 +11,6 @@ import {
 
 import type { GameRow } from './db/rows';
 
-/**
- * The `/me` in-depth analysis view-model: pooled per-problem statistics over
- * the user's ACCEPTED games' telemetry. Pure projection — times stay in ms and
- * are formatted at render.
- */
-
 /** Weak-spot verdicts need at least this many solves in a skill area. */
 export const WEAK_SPOT_MIN_SOLVED = 8;
 
@@ -65,13 +59,13 @@ export interface Analysis {
   readonly toughest: readonly AnalysisTough[];
 }
 
-/**
- * Build the analysis over the accepted games' telemetry; null when there is
- * nothing to analyse (no accepted games, or none with verified solves).
- */
+// Pool verified solves from accepted games. Times stay in milliseconds until render.
 export function buildAnalysis(rows: readonly GameRow[]): Analysis | null {
-  const accepted = rows.filter((gameRow) => gameRow.status === 'accepted');
-  const solved: SolvedProblem[] = accepted.flatMap((gameRow) => solvedProblems(gameRow.telemetry));
+  const byGame = rows
+    .filter((row) => row.status === 'accepted')
+    .map((row) => solvedProblems(row.telemetry))
+    .filter((problems) => problems.length > 0);
+  const solved: SolvedProblem[] = byGame.flat();
   if (solved.length === 0) return null;
 
   const ops = operationStats(solved);
@@ -83,18 +77,18 @@ export function buildAnalysis(rows: readonly GameRow[]): Analysis | null {
     (best, bucket) => Math.min(best, bucket.medianSolveMs),
     Number.POSITIVE_INFINITY,
   );
-  const weakSpots = weakestBuckets(buckets, WEAK_SPOT_MIN_SOLVED, WEAK_SPOT_LIMIT).map(
-    (bucket) => ({
+  const weakSpots = weakestBuckets(sampled, WEAK_SPOT_MIN_SOLVED, WEAK_SPOT_LIMIT)
+    .filter((bucket) => fastest > 0 && bucket.medianSolveMs > fastest)
+    .map((bucket) => ({
       key: bucket.key,
       label: bucket.label,
       solved: bucket.solved,
       medianMs: bucket.medianSolveMs,
-      ratio: fastest > 0 ? bucket.medianSolveMs / fastest : 1,
-    }),
-  );
+      ratio: bucket.medianSolveMs / fastest,
+    }));
 
   return {
-    gamesAnalysed: accepted.length,
+    gamesAnalysed: byGame.length,
     problemsAnalysed: solved.length,
     ops: ops.map((stat) => ({
       op: stat.op,

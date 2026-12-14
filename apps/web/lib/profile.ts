@@ -1,13 +1,6 @@
 import { z } from 'zod';
 
-/**
- * Display-name rules, mirroring the `profiles.display_name` CHECK constraint
- *: 3–15 characters drawn from letters, digits, and
- * underscore — no spaces, so names read as handles and can never collide on
- * invisible whitespace. Uniqueness is enforced by the database (citext unique)
- * and surfaced as a 409 by the profile route. Legacy spaced names were
- * conformed by the backfill migration, so the CHECK is fully validated.
- */
+// Keep this pattern in sync with the profiles.display_name check constraint.
 export const DISPLAY_NAME_PATTERN = /^[A-Za-z0-9_]{3,15}$/;
 
 /** True iff `name` satisfies the display-name constraint. */

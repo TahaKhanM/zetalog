@@ -1,14 +1,6 @@
 import type { Analysis } from '@/lib/analysis';
 import { formatSolveMs } from '@/lib/format';
 
-/**
- * The in-depth analysis sections of `/me`: where solve time goes by operation,
- * the times-table ledger, named weak spots, and the toughest individual
- * problems. Server-rendered, zero client JS — every figure is set in Azeret
- * numerals on ruled paper; steel carries the data, maroon marks the weakest
- *.
- */
-
 const OP_NAMES: Record<Analysis['ops'][number]['op'], string> = {
   '+': 'Addition',
   '-': 'Subtraction',
@@ -106,15 +98,11 @@ export function AnalysisSections({ analysis }: { analysis: Analysis }): React.JS
 
 function OpBreakdown({ analysis }: { analysis: Analysis }): React.JSX.Element {
   const maxMedian = analysis.ops.reduce((max, op) => Math.max(max, op.medianMs), 0);
-  const slowest = analysis.ops.reduce(
-    (worst, op) => (op.medianMs > worst ? op.medianMs : worst),
-    0,
-  );
   return (
     <ul className="opbars">
       {analysis.ops.map((op) => {
         const width = maxMedian > 0 ? Math.max(4, (op.medianMs / maxMedian) * 100) : 0;
-        const isSlowest = op.medianMs === slowest && analysis.ops.length > 1;
+        const isSlowest = op.medianMs === maxMedian && analysis.ops.length > 1;
         return (
           <li key={op.op} className="opbars__row">
             <span className="num opbars__symbol" aria-hidden="true">

@@ -1,10 +1,4 @@
-/**
- * Browser-side PKCE helpers for the installation credential link flow.
- *
- * All values come from Web Crypto. They deliberately never enter a webpage,
- * extension runtime message, or persistent storage.
- */
-
+// Only the challenge and state go to the authorization page. Keep the verifier in memory.
 export interface PkceValues {
   readonly state: string;
   readonly verifier: string;
@@ -32,12 +26,7 @@ export async function createPkceValues(): Promise<PkceValues> {
   return { verifier, state, challenge: base64Url(new Uint8Array(digest)) };
 }
 
-/**
- * Accept only the exact Chrome identity redirect endpoint and its one-time
- * `code` + matching `state`. A callback that merely resembles the endpoint is
- * not enough: origin/path, fragment, duplicate keys, and extra parameters are
- * all rejected before its code can be exchanged.
- */
+// Require the exact identity endpoint, one code and a matching state.
 export function codeFromLinkCallback(
   callbackUrl: string | undefined,
   redirectUri: string,
@@ -60,12 +49,10 @@ export function codeFromLinkCallback(
     ) {
       return null;
     }
-    const entries = [...callback.searchParams.entries()];
-    if (entries.length !== 2) return null;
-    const code = callback.searchParams.getAll('code');
-    const state = callback.searchParams.getAll('state');
-    if (code.length !== 1 || state.length !== 1 || state[0] !== expectedState) return null;
-    return code[0] === undefined || code[0].length === 0 ? null : code[0];
+    if (callback.searchParams.size !== 2 || callback.searchParams.get('state') !== expectedState)
+      return null;
+    const code = callback.searchParams.get('code');
+    return code === '' ? null : code;
   } catch {
     return null;
   }

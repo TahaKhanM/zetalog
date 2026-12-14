@@ -1,19 +1,25 @@
-/**
- * Share one in-flight invocation of an async operation. While a call is
- * pending, every additional call returns the SAME promise; once it settles
- * (either way), the next call starts a fresh flight.
- *
- * Used to serialise the sync drain (message triggers + the retry alarm can
- * coincide) and the token refresh (concurrent 401s must not race two exchanges
- * — Supabase refresh tokens are single-use, so a duplicate exchange would
- * invalidate the session).
- */
-export function singleFlight<T>(operation: () => Promise<T>): () => Promise<T> {
+// One result is enough for overlapping requests, e.g. concurrent token refreshes.
+export function singleFlight<T, Args extends unknown[] = []>(
+  operation: (...args: Args) => Promise<T>,
+): (...args: Args) => Promise<T> {
   let inFlight: Promise<T> | null = null;
-  return () => {
-    inFlight ??= operation().finally(() => {
+  return (...args) => {
+    inFlight ??= operation(...args).finally(() => {
       inFlight = null;
     });
     return inFlight;
+  };
+}
+
+// Storage updates and sync passes each need a fresh read after earlier work settles.
+export function createSerialQueue() {
+  let tail = Promise.resolve();
+  return function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = tail.then(operation);
+    tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
   };
 }

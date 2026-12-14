@@ -14,7 +14,7 @@ const repositoryRoot = path.resolve(extensionRoot, '../..');
 const extensionOutput = path.join(extensionRoot, '.output', 'chrome-mv3');
 const outputDir = path.join(repositoryRoot, 'docs', 'store', 'assets');
 const howItWorksOutputDir = path.join(repositoryRoot, 'apps', 'web', 'public', 'how-it-works');
-const iconPath = path.join(repositoryRoot, 'Assets', 'icons', 'icon-512.png');
+const iconPath = path.join(repositoryRoot, 'apps', 'web', 'public', 'icon-512.png');
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 
 const palette = {
@@ -210,8 +210,8 @@ async function renderComposition({
     dataUrl(backgroundPath, 'image/jpeg'),
     dataUrl(popupPath, 'image/png'),
     dataUrl(iconPath, 'image/png'),
-    findFont('archivo-'),
-    findFont('spline-sans-'),
+    findFont('archivo-latin-wdth-'),
+    findFont('spline-sans-latin-500-'),
   ]);
   const page = await browser.newPage();
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -269,8 +269,8 @@ async function renderComposition({
 async function renderPromoTile(browser, outputPath) {
   const [icon, archivo, spline] = await Promise.all([
     dataUrl(iconPath, 'image/png'),
-    findFont('archivo-'),
-    findFont('spline-sans-'),
+    findFont('archivo-latin-wdth-'),
+    findFont('spline-sans-latin-500-'),
   ]);
   const page = await browser.newPage();
   await page.setViewportSize({ width: 440, height: 280 });
@@ -390,9 +390,13 @@ async function main() {
       state: 'visible',
       timeout: 15_000,
     });
-    // Next keeps background requests open, so networkidle is not reliable.
-    // Give images and self-hosted fonts a short, bounded moment to settle.
-    await leaderboard.waitForTimeout(1_200);
+    await leaderboard.evaluate(async () => {
+      await globalThis.document.fonts.ready;
+      const visible = [...globalThis.document.images].filter(
+        (img) => img.getBoundingClientRect().top < globalThis.innerHeight,
+      );
+      await Promise.allSettled(visible.map((img) => img.decode()));
+    });
     const leaderboardPath = path.join(temporaryDir, 'live-leaderboard.jpg');
     await leaderboard.screenshot({ path: leaderboardPath, type: 'jpeg', quality: 96 });
 
@@ -426,15 +430,11 @@ async function main() {
     const linkedPopupPath = path.join(temporaryDir, 'popup-linked.png');
     await popup.screenshot({ path: linkedPopupPath, type: 'png' });
 
-    // The website walkthrough uses the real, uncropped product screens. Keep
-    // these separate from the composed Chrome Web Store marketing images so
-    // installation guidance never relies on a simulated browser interface.
+    // Only the three screenshots used on the walkthrough go into public/.
     await Promise.all([
       copyFile(backgroundPath, path.join(howItWorksOutputDir, 'zetamac-game.jpg')),
       copyFile(topPopupPath, path.join(howItWorksOutputDir, 'extension-overview.png')),
-      copyFile(recentPopupPath, path.join(howItWorksOutputDir, 'extension-history.png')),
       copyFile(linkedPopupPath, path.join(howItWorksOutputDir, 'extension-sync.png')),
-      copyFile(leaderboardPath, path.join(howItWorksOutputDir, 'leaderboard.jpg')),
     ]);
 
     await renderComposition({

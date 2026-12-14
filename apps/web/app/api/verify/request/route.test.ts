@@ -28,20 +28,20 @@ function match(partial: Partial<IdentifierMatch> = {}): IdentifierMatch {
 
 function deps(over: Partial<VerifyRequestDeps> = {}): VerifyRequestDeps {
   return {
-    authenticate: vi.fn(async () => Promise.resolve('user-1')),
-    listUniversitiesByDomains: vi.fn(async () =>
-      Promise.resolve([{ id: 'ox', domains: ['ox.ac.uk'] }]),
+    authenticate: vi.fn(() => Promise.resolve('user-1')),
+    hasUniversityDomain: vi.fn((domains: string[]) =>
+      Promise.resolve(domains.includes('ox.ac.uk')),
     ),
-    resolveIdentifier: vi.fn(async () => Promise.resolve<IdentifierMatch | null>(null)),
-    reserveVerification: vi.fn(async () =>
+    resolveIdentifier: vi.fn(() => Promise.resolve<IdentifierMatch | null>(null)),
+    reserveVerification: vi.fn(() =>
       Promise.resolve({
         status: 'reserved' as const,
         verificationId: '11111111-1111-4111-8111-111111111111',
       }),
     ),
-    recordDelivery: vi.fn(async () => Promise.resolve()),
-    sendCode: vi.fn(async () => Promise.resolve(ok({ id: 'email-1' }))),
-    random: () => 424242,
+    recordDelivery: vi.fn(() => Promise.resolve()),
+    sendCode: vi.fn(() => Promise.resolve(ok({ id: 'email-1' }))),
+    random: vi.fn(() => 42),
     now: () => NOW,
     ...over,
   };
@@ -51,7 +51,7 @@ describe('POST /api/verify/request', () => {
   it('returns 401 when not signed in', async () => {
     const response = await handleVerifyRequest(
       request({ email: 'a@ox.ac.uk' }),
-      deps({ authenticate: vi.fn(async () => Promise.resolve(null)) }),
+      deps({ authenticate: vi.fn(() => Promise.resolve(null)) }),
     );
     expect(response.status).toBe(401);
   });
@@ -61,26 +61,27 @@ describe('POST /api/verify/request', () => {
     expect(response.status).toBe(400);
   });
 
-  it('returns 404 when the domain is not a known university', async () => {
-    const response = await handleVerifyRequest(request({ email: 'a@gmail.com' }), deps());
-    expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({
-      error: {
-        code: 'unknown-university',
-        message: 'That email domain is not a known UK or US university.',
-      },
-    });
-  });
+  it.each(['a@gmail.com', 'a@notox.ac.uk', 'a@ox.ac.uk.example.org'])(
+    'rejects %s before looking up its owner',
+    async (email) => {
+      const d = deps();
+      const response = await handleVerifyRequest(request({ email }), d);
+      expect(d.resolveIdentifier).not.toHaveBeenCalled();
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({
+        error: {
+          code: 'unknown-university',
+          message: 'That email domain is not a known UK or US university.',
+        },
+      });
+    },
+  );
 
-  it('accepts a subdomain of a registered university domain', async () => {
-    const response = await handleVerifyRequest(request({ email: 'a@cs.ox.ac.uk' }), deps());
-    expect(response.status).toBe(200);
-  });
-
-  it('queries candidates scoped to the address domain and its suffixes', async () => {
+  it('queries every complete suffix of a validated address', async () => {
     const d = deps();
-    await handleVerifyRequest(request({ email: 'a@mail.cs.ox.ac.uk' }), d);
-    expect(d.listUniversitiesByDomains).toHaveBeenCalledWith([
+    const response = await handleVerifyRequest(request({ email: 'a@MAIL.CS.OX.AC.UK' }), d);
+    expect(response.status).toBe(200);
+    expect(d.hasUniversityDomain).toHaveBeenCalledWith([
       'mail.cs.ox.ac.uk',
       'cs.ox.ac.uk',
       'ox.ac.uk',
@@ -92,9 +93,7 @@ describe('POST /api/verify/request', () => {
     const response = await handleVerifyRequest(
       request({ email: 'a@ox.ac.uk' }),
       deps({
-        reserveVerification: vi.fn(async () =>
-          Promise.resolve({ status: 'rate-limited' as const }),
-        ),
+        reserveVerification: vi.fn(() => Promise.resolve({ status: 'rate-limited' as const })),
       }),
     );
     expect(response.status).toBe(429);
@@ -104,7 +103,7 @@ describe('POST /api/verify/request', () => {
     const response = await handleVerifyRequest(
       request({ email: 'a@ox.ac.uk' }),
       deps({
-        reserveVerification: vi.fn(async () => Promise.resolve({ status: 'capacity' as const })),
+        reserveVerification: vi.fn(() => Promise.resolve({ status: 'capacity' as const })),
       }),
     );
     expect(response.status).toBe(503);
@@ -112,26 +111,13 @@ describe('POST /api/verify/request', () => {
   });
 
   it('returns 502 after reserving a durable failed-delivery record when the send fails', async () => {
-    const reserveVerification = vi.fn(async () =>
-      Promise.resolve({
-        status: 'reserved' as const,
-        verificationId: '11111111-1111-4111-8111-111111111111',
-      }),
-    );
-    const recordDelivery = vi.fn(async () => Promise.resolve());
-    const response = await handleVerifyRequest(
-      request({ email: 'a@ox.ac.uk' }),
-      deps({
-        reserveVerification,
-        recordDelivery,
-        sendCode: vi.fn(async () =>
-          Promise.resolve(err({ code: 'send-failed' as const, message: 'x' })),
-        ),
-      }),
-    );
+    const d = deps({
+      sendCode: vi.fn(() => Promise.resolve(err({ code: 'send-failed' as const, message: 'x' }))),
+    });
+    const response = await handleVerifyRequest(request({ email: 'a@ox.ac.uk' }), d);
     expect(response.status).toBe(502);
-    expect(reserveVerification).toHaveBeenCalledTimes(1);
-    expect(recordDelivery).toHaveBeenCalledWith({
+    expect(d.reserveVerification).toHaveBeenCalledTimes(1);
+    expect(d.recordDelivery).toHaveBeenCalledWith({
       verificationId: '11111111-1111-4111-8111-111111111111',
       sent: false,
       error: 'x',
@@ -139,12 +125,12 @@ describe('POST /api/verify/request', () => {
   });
 
   it("returns 409 when the address is another account's primary email", async () => {
-    const sendCode = vi.fn(async () => Promise.resolve(ok({ id: 'email-1' })));
+    const sendCode = vi.fn(() => Promise.resolve(ok({ id: 'email-1' })));
     const response = await handleVerifyRequest(
       request({ email: 'taken@ox.ac.uk' }),
       deps({
         sendCode,
-        resolveIdentifier: vi.fn(async () => Promise.resolve(match({ userId: 'user-2' }))),
+        resolveIdentifier: vi.fn(() => Promise.resolve(match({ userId: 'user-2' }))),
       }),
     );
     expect(response.status).toBe(409);
@@ -156,7 +142,7 @@ describe('POST /api/verify/request', () => {
     const response = await handleVerifyRequest(
       request({ email: 'claimed@ox.ac.uk' }),
       deps({
-        resolveIdentifier: vi.fn(async () =>
+        resolveIdentifier: vi.fn(() =>
           Promise.resolve(match({ userId: 'user-2', matchedBy: 'alias' })),
         ),
       }),
@@ -166,12 +152,12 @@ describe('POST /api/verify/request', () => {
   });
 
   it("returns 409 already-verified for the requester's own verified alias, sending nothing", async () => {
-    const sendCode = vi.fn(async () => Promise.resolve(ok({ id: 'email-1' })));
+    const sendCode = vi.fn(() => Promise.resolve(ok({ id: 'email-1' })));
     const response = await handleVerifyRequest(
       request({ email: 'mine@ox.ac.uk' }),
       deps({
         sendCode,
-        resolveIdentifier: vi.fn(async () => Promise.resolve(match({ matchedBy: 'alias' }))),
+        resolveIdentifier: vi.fn(() => Promise.resolve(match({ matchedBy: 'alias' }))),
       }),
     );
     expect(response.status).toBe(409);
@@ -182,52 +168,36 @@ describe('POST /api/verify/request', () => {
   it("allows verifying the requester's own primary email (badge only)", async () => {
     const response = await handleVerifyRequest(
       request({ email: 'me@ox.ac.uk' }),
-      deps({ resolveIdentifier: vi.fn(async () => Promise.resolve(match())) }),
+      deps({ resolveIdentifier: vi.fn(() => Promise.resolve(match())) }),
     );
     expect(response.status).toBe(200);
   });
 
-  it('never resolves ownership for an unknown-university domain', async () => {
-    const resolveIdentifier = vi.fn(async () => Promise.resolve(null));
-    await handleVerifyRequest(request({ email: 'a@gmail.com' }), deps({ resolveIdentifier }));
-    expect(resolveIdentifier).not.toHaveBeenCalled();
-  });
-
-  it('reserves before sending and persists delivery state on success', async () => {
-    const sendCode = vi.fn(async () => Promise.resolve(ok({ id: 'email-1' })));
-    const reserveVerification = vi.fn(async () =>
-      Promise.resolve({
-        status: 'reserved' as const,
-        verificationId: '11111111-1111-4111-8111-111111111111',
-      }),
-    );
-    const recordDelivery = vi.fn(async () => Promise.resolve());
-    const response = await handleVerifyRequest(
-      request({ email: 'Student@OX.AC.UK' }),
-      deps({ sendCode, reserveVerification, recordDelivery }),
-    );
+  it('stores the hash of the six-digit code it sends and records delivery', async () => {
+    const d = deps();
+    const response = await handleVerifyRequest(request({ email: 'Student@OX.AC.UK' }), d);
     expect(response.status).toBe(200);
-    // 424242 → zero-padded already; sent to the lowercased address.
-    expect(sendCode).toHaveBeenCalledWith('student@ox.ac.uk', '424242');
-    expect(reserveVerification).toHaveBeenCalledWith({
+    expect(d.random).toHaveBeenCalledWith(1_000_000);
+    expect(d.sendCode).toHaveBeenCalledWith('student@ox.ac.uk', '000042');
+    expect(d.reserveVerification).toHaveBeenCalledWith({
       userId: 'user-1',
       email: 'student@ox.ac.uk',
-      codeHash: sha256Hex('424242'),
+      codeHash: sha256Hex('000042'),
       expiresAtMs: NOW + 15 * 60 * 1000,
     });
-    expect(recordDelivery).toHaveBeenCalledWith({
+    expect(d.recordDelivery).toHaveBeenCalledWith({
       verificationId: '11111111-1111-4111-8111-111111111111',
       sent: true,
     });
   });
 
   it('does not report a delivered email as failed when the delivery audit write fails', async () => {
-    const sendCode = vi.fn(async () => Promise.resolve(ok({ id: 'email-1' })));
+    const sendCode = vi.fn(() => Promise.resolve(ok({ id: 'email-1' })));
     const response = await handleVerifyRequest(
       request({ email: 'student@ox.ac.uk' }),
       deps({
         sendCode,
-        recordDelivery: vi.fn(async () => Promise.reject(new Error('database down'))),
+        recordDelivery: vi.fn(() => Promise.reject(new Error('database down'))),
       }),
     );
     expect(response.status).toBe(200);

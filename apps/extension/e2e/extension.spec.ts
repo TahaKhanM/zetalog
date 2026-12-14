@@ -15,18 +15,7 @@ import {
   type Worker,
 } from '@playwright/test';
 
-/**
- * Required extension e2e: the built MV3 extension, loaded into a real Chromium,
- * recording games on an OFFLINE replica of arithmetic.zetamac.com, asserted
- * through the actual popup.
- *
- * How the content script fires against the replica: the Zetamac content script
- * matches `https://arithmetic.zetamac.com/*`, so we launch Chromium with
- * `--host-resolver-rules="MAP arithmetic.zetamac.com 127.0.0.1:<port>"`. The
- * browser keeps the real hostname in the URL (the match pattern fires) but
- * resolves it to our local replica server — no live network, no Docker.
- */
-
+// Resolve the real game's hostname to a loopback replica so Chrome runs the packaged content script.
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionRoot = path.resolve(dirname, '..');
 // Release CI points this at the directory extracted from the final ZIP. Local
@@ -49,7 +38,6 @@ let worker: Worker;
 let extensionId: string;
 let tlsDir: string;
 
-/** Serve the offline replica; `/game*` -> game.html, plus its module + css. */
 async function startReplica(): Promise<{ server: Server; port: number }> {
   tlsDir = await mkdtemp(path.join(tmpdir(), 'zetalog-extension-e2e-'));
   const keyPath = path.join(tlsDir, 'key.pem');
@@ -117,7 +105,6 @@ async function startReplica(): Promise<{ server: Server; port: number }> {
   });
 }
 
-/** Compute the answer to a pretty problem like `12 + 34`, `40 – 8`, `6 × 7`, `24 ÷ 6`. */
 function solve(text: string): string {
   const match = /^(\d+)\s*(\S)\s*(\d+)$/u.exec(text.trim());
   if (match === null) throw new Error(`unparseable problem: "${text}"`);
@@ -130,12 +117,13 @@ function solve(text: string): string {
       return String(a * b);
     case '÷':
       return String(a / b);
+    case '–':
+      return String(a - b);
     default:
-      return String(a - b); // – en dash (subtraction)
+      throw new Error(`Unknown operator in ${text}`);
   }
 }
 
-/** Wait for the replica game to be live (a problem is showing). */
 async function waitForGame(page: Page): Promise<void> {
   await page.waitForFunction(
     () => (document.querySelector('#game .problem')?.textContent ?? '').length > 0,
@@ -144,7 +132,6 @@ async function waitForGame(page: Page): Promise<void> {
   );
 }
 
-/** Answer `count` problems correctly, waiting for each score increment. */
 async function answer(page: Page, count: number): Promise<void> {
   const score = page.locator('#game > span.correct');
   for (let i = 0; i < count; i += 1) {
@@ -155,7 +142,6 @@ async function answer(page: Page, count: number): Promise<void> {
   }
 }
 
-/** Play a full game to the timer's end (a kept game). */
 async function playCompleted(page: Page, answers: number): Promise<void> {
   await page.goto(GAME_URL);
   await waitForGame(page);
@@ -164,18 +150,12 @@ async function playCompleted(page: Page, answers: number): Promise<void> {
   await page.waitForTimeout(250); // let the content script persist the game
 }
 
-/** Play then abort mid-game (a restart-quarantined game). */
 async function playAborted(page: Page): Promise<void> {
   await page.goto(ABORT_GAME_URL);
   await waitForGame(page);
-  // A real player necessarily spends time reading the first problem. Give a
-  // newly launched test browser the same brief window to finish the extension's
-  // cold content-script/background handshake; the navigation remains immediate
-  // after the accepted answer, which is the durability boundary under test.
+  // Let the worker attach, then navigate immediately after an accepted answer.
   await page.waitForTimeout(250);
   await answer(page, 1);
-  // Abort well before 80% of the 2s duration. This is a real navigation: the
-  // content context disappears while the background worker owns persistence.
   await page.goto('https://arithmetic.zetamac.com/left');
   await page.waitForTimeout(250);
 }
@@ -190,10 +170,7 @@ test.beforeAll(async () => {
   const started = await startReplica();
   server = started.server;
 
-  // MV3 extension service workers only register under Chrome's *new* headless
-  // (`--headless=new`); the legacy headless mode ignores extensions entirely. We
-  // pass it explicitly (with `headless: false` so Playwright does not add the
-  // old `--headless`), which loads the extension and starts its worker.
+  // Only Chrome's new headless mode runs extension service workers.
   context = await chromium.launchPersistentContext('', {
     headless: false,
     ignoreHTTPSErrors: true,
@@ -201,7 +178,7 @@ test.beforeAll(async () => {
       '--headless=new',
       `--disable-extensions-except=${extensionOutput}`,
       `--load-extension=${extensionOutput}`,
-      `--host-resolver-rules=MAP arithmetic.zetamac.com 127.0.0.1:${String(started.port)}`,
+      `--host-resolver-rules=MAP arithmetic.zetamac.com 127.0.0.1:${String(started.port)}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`,
     ],
   });
 
@@ -249,25 +226,18 @@ test('records games from the replica and reflects them in the popup', async () =
   popup.on('pageerror', (error) => consoleErrors.push(`popup: ${error.message}`));
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
 
-  // Recorded score: the hero shows the latest kept game's recomputed verified
-  // score (3) — recomputeScore over the captured events, not the scraped claimed
-  // number. Here the clean 3-problem game makes them equal.
   await expect(popup.getByTestId('hero-score')).toHaveText('3');
 
-  // Quarantine: the aborted game appears as a restart-quarantined row.
   const quarantinedRow = popup.locator('[data-testid="recent-games"] [data-status="quarantined"]');
   await expect(quarantinedRow).toHaveCount(1);
   await expect(quarantinedRow).toContainText('Restart');
 
-  // Graph mode: five kept games on one config render the adaptive sparkline.
   await expect(popup.getByTestId('trend-sparkline')).toBeVisible();
 
   const evidenceDir = process.env.ZL_RELEASE_EVIDENCE_DIR;
   if (evidenceDir !== undefined) {
     await mkdir(evidenceDir, { recursive: true });
-    // Evidence must show the settled interface, not a partially transparent
-    // frame from the staggered entrance animation. This mirrors the Store
-    // asset capture workflow without changing product motion.
+    // Wait-free capture of the final state of the entrance animation.
     await popup.addStyleTag({
       content:
         '*, *::before, *::after { animation: none !important; transition: none !important; }',

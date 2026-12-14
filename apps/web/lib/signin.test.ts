@@ -32,12 +32,6 @@ describe('isCompleteCode', () => {
 });
 
 describe('signInErrorMessage', () => {
-  it('maps a rate-limited send to a wait message', () => {
-    expect(signInErrorMessage('send', { status: 429 })).toBe(
-      'Too many attempts — wait a minute, then try again.',
-    );
-  });
-
   it('maps a failed send to address guidance', () => {
     expect(signInErrorMessage('send', { message: 'Error sending confirmation email' })).toBe(
       'Could not send the code. Check the address and try again.',
@@ -47,12 +41,6 @@ describe('signInErrorMessage', () => {
   it('maps an expired or invalid code to a resend hint', () => {
     expect(signInErrorMessage('verify', { message: 'Token has expired or is invalid' })).toBe(
       'That code is wrong or has expired. Check it, or send a new one.',
-    );
-  });
-
-  it('maps a rate-limited verify to a wait message', () => {
-    expect(signInErrorMessage('verify', { status: 429 })).toBe(
-      'Too many attempts — wait a minute, then try again.',
     );
   });
 

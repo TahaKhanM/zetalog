@@ -1,25 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 
 import {
   AUTH_STATE_KEY,
   SESSION_KEY,
   classifyIdentityFailure,
   createAuthController,
-  decodeUserId,
   requestRefresh,
-  sessionFromTokens,
   sessionSchema,
+  type AuthStorageArea,
   type FetchLike,
   type IdentityApi,
   type Session,
 } from './auth.js';
 import { SUPABASE_URL } from './endpoints.js';
-
-/** Build a JWT-shaped token whose payload is the given claims (unsigned; ok for decode tests). */
-function jwt(claims: Record<string, unknown>): string {
-  const seg = (o: unknown): string => Buffer.from(JSON.stringify(o)).toString('base64url');
-  return `${seg({ alg: 'HS256', typ: 'JWT' })}.${seg(claims)}.signature`;
-}
 
 const CONFIG = { supabaseUrl: 'https://proj.supabase.co', anonKey: 'anon-key-123' };
 
@@ -29,13 +22,12 @@ const SESSION: Session = {
   userId: 'user-1',
 };
 
-/** A minimal in-memory storage area with the get/set/remove surface auth needs. */
-function fakeArea(initial: Record<string, unknown> = {}): {
-  get(key: string): Promise<Record<string, unknown>>;
-  set(items: Record<string, unknown>): Promise<void>;
-  remove(key: string): Promise<void>;
-  data: Map<string, unknown>;
-} {
+const EXTENSION_SESSION: Session = { kind: 'extension', token: 'zlx_token', userId: 'user-7' };
+const REFRESHED = { accessToken: 'access-NEW', refreshToken: 'refresh-NEW', userId: 'user-1' };
+
+function fakeArea(
+  initial: Record<string, unknown> = {},
+): AuthStorageArea & { data: Map<string, unknown> } {
   const data = new Map<string, unknown>(Object.entries(initial));
   return {
     data,
@@ -51,38 +43,14 @@ function fakeArea(initial: Record<string, unknown> = {}): {
   };
 }
 
-/** A single-shot fetch stub returning one JSON response (or rejecting). */
-function fetchOnce(
-  impl: (url: string, init: RequestInit) => { status: number; body: unknown } | Error,
-): FetchLike {
-  return (url, init) => {
-    const result = impl(url, init);
-    if (result instanceof Error) return Promise.reject(result);
-    return Promise.resolve({
-      ok: result.status >= 200 && result.status < 300,
-      status: result.status,
-      json: () => Promise.resolve(result.body),
-    });
-  };
-}
-
-/** A fetch stub whose body rejects — a malformed (non-JSON) response. */
-const malformedJsonFetch: FetchLike = () =>
-  Promise.resolve({
-    ok: true,
-    status: 200,
-    json: () => Promise.reject(new Error('not json')),
-  });
-
-const tokenBody = {
-  access_token: 'access-NEW',
-  refresh_token: 'refresh-NEW',
-  user: { id: 'user-1' },
+const refreshResponse = {
+  status: 200,
+  body: { access_token: 'access-NEW', refresh_token: 'refresh-NEW', user: { id: 'user-1' } },
 };
+const supported = { status: 200, body: { supported: true } };
 
 type FetchStep = { status: number; body?: unknown; malformed?: boolean } | Error;
 
-/** A multi-request fetch stub for legacy migration/refresh sequences. */
 function fetchSequence(steps: readonly FetchStep[]): FetchLike & {
   calls: string[];
   inits: RequestInit[];
@@ -120,12 +88,20 @@ function fakeIdentity(
   };
 }
 
-describe('sessionSchema', () => {
-  it('rejects a session missing a token', () => {
-    expect(
-      sessionSchema.safeParse({ accessToken: '', refreshToken: 'r', userId: 'u' }).success,
-    ).toBe(false);
+function setup(session?: unknown, responses: readonly FetchStep[] = [], identity?: IdentityApi) {
+  const area = fakeArea(session === undefined ? {} : { [SESSION_KEY]: session });
+  const fetch = fetchSequence(responses);
+  const controller = createAuthController(area, {
+    fetch,
+    config: CONFIG,
+    apiBaseUrl: 'https://app.test',
+    ...(identity && { identity }),
   });
+  return { controller, data: area.data, fetch };
+}
+
+it('rejects a session missing a token', () => {
+  expect(sessionSchema.safeParse({ ...SESSION, accessToken: '' }).success).toBe(false);
 });
 
 describe('classifyIdentityFailure', () => {
@@ -147,377 +123,162 @@ describe('classifyIdentityFailure', () => {
 });
 
 describe('requestRefresh', () => {
-  it('POSTs to the token endpoint with the anon apikey and refresh token', async () => {
-    let seenUrl = '';
-    let seenInit: RequestInit = {};
-    const fetchFn = fetchOnce((url, init) => {
-      seenUrl = url;
-      seenInit = init;
-      return { status: 200, body: tokenBody };
-    });
-
-    const result = await requestRefresh('refresh-xyz', fetchFn, CONFIG);
-
-    expect(result.ok).toBe(true);
-    expect(seenUrl).toBe('https://proj.supabase.co/auth/v1/token?grant_type=refresh_token');
-    expect(seenInit.method).toBe('POST');
-    const headers = seenInit.headers as Record<string, string>;
-    expect(headers.apikey).toBe('anon-key-123');
-    expect(JSON.parse(seenInit.body as string)).toEqual({ refresh_token: 'refresh-xyz' });
-  });
-
-  it('maps a successful response to a Session', async () => {
-    const result = await requestRefresh(
-      'r',
-      fetchOnce(() => ({ status: 200, body: tokenBody })),
-      CONFIG,
-    );
-    expect(result).toEqual({
+  it('exchanges the refresh token for a new session', async () => {
+    const fetch = fetchSequence([refreshResponse]);
+    expect(await requestRefresh('refresh-xyz', fetch, CONFIG)).toEqual({
       ok: true,
-      value: { accessToken: 'access-NEW', refreshToken: 'refresh-NEW', userId: 'user-1' },
+      value: REFRESHED,
+    });
+    expect(fetch.calls).toEqual([
+      'https://proj.supabase.co/auth/v1/token?grant_type=refresh_token',
+    ]);
+    expect(fetch.inits[0]).toMatchObject({
+      method: 'POST',
+      headers: { apikey: CONFIG.anonKey },
+      body: JSON.stringify({ refresh_token: 'refresh-xyz' }),
     });
   });
 
   it('uses the bundled config when no override is supplied', async () => {
-    let seenUrl = '';
-    const result = await requestRefresh(
-      'r',
-      fetchOnce((url) => {
-        seenUrl = url;
-        return { status: 200, body: tokenBody };
-      }),
-    );
-    expect(result.ok).toBe(true);
-    expect(seenUrl).toBe(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`);
+    const fetch = fetchSequence([refreshResponse]);
+    expect((await requestRefresh('r', fetch)).ok).toBe(true);
+    expect(fetch.calls).toEqual([`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`]);
   });
 
-  it('never includes the token in the error detail on a network failure', async () => {
-    const result = await requestRefresh(
-      'secret-refresh',
-      fetchOnce(() => new Error('boom')),
-      CONFIG,
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.reason).toBe('refresh-failed');
-      expect(result.error.detail).not.toContain('secret-refresh');
-    }
-  });
-
-  it('fails on a non-2xx status', async () => {
-    const result = await requestRefresh(
-      'r',
-      fetchOnce(() => ({ status: 400, body: {} })),
-      CONFIG,
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.detail).toContain('400');
-  });
-
-  it('fails when the body is not JSON', async () => {
-    const result = await requestRefresh('r', malformedJsonFetch, CONFIG);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.detail).toContain('malformed');
-  });
-
-  it('fails when the response shape is unexpected', async () => {
-    const result = await requestRefresh(
-      'r',
-      fetchOnce(() => ({ status: 200, body: { access_token: 'a' } })),
-      CONFIG,
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.detail).toContain('shape');
-  });
-});
-
-describe('decodeUserId', () => {
-  it('reads the sub claim from a well-formed JWT', () => {
-    expect(decodeUserId(jwt({ sub: 'user-42', role: 'authenticated' }))).toBe('user-42');
-  });
-
-  it('returns null for a token without three segments', () => {
-    expect(decodeUserId('not-a-jwt')).toBeNull();
-  });
-
-  it('returns null when the payload is not valid base64/JSON', () => {
-    expect(decodeUserId('aaa.@@@.ccc')).toBeNull();
-  });
-
-  it('returns null when there is no string sub', () => {
-    expect(decodeUserId(jwt({ role: 'authenticated' }))).toBeNull();
-    expect(decodeUserId(jwt({ sub: 123 }))).toBeNull();
-    expect(decodeUserId(jwt({ sub: '' }))).toBeNull();
-  });
-
-  it('returns null when the payload is a JSON primitive, not an object', () => {
-    const seg = (o: unknown): string => Buffer.from(JSON.stringify(o)).toString('base64url');
-    expect(decodeUserId(`${seg('h')}.${seg('just-a-string')}.sig`)).toBeNull();
-  });
-});
-
-describe('sessionFromTokens', () => {
-  it('derives userId from the access token', () => {
-    expect(sessionFromTokens(jwt({ sub: 'u1' }), 'r1')).toEqual({
-      accessToken: jwt({ sub: 'u1' }),
-      refreshToken: 'r1',
-      userId: 'u1',
-    });
-  });
-
-  it('returns null for a malformed access token', () => {
-    expect(sessionFromTokens('garbage', 'r1')).toBeNull();
+  it.each([
+    ['network', new Error('secret-refresh')],
+    ['400', { status: 400 }],
+    ['malformed', { status: 200, malformed: true }],
+    ['shape', { status: 200, body: { access_token: 'a' } }],
+  ] as const)('reports %s errors without exposing the token', async (detail, response) => {
+    const result = await requestRefresh('secret-refresh', fetchSequence([response]), CONFIG);
+    assert(!result.ok);
+    expect(result.error.reason).toBe('refresh-failed');
+    expect(result.error.detail).toContain(detail);
+    expect(result.error.detail).not.toContain('secret-refresh');
   });
 });
 
 describe('createAuthController', () => {
-  it('reads null when no session is stored', async () => {
-    const controller = createAuthController(fakeArea(), {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-      config: CONFIG,
-    });
-    expect(await controller.read()).toEqual({ ok: true, value: null });
+  it('uses the bundled Supabase endpoint when no config is supplied', async () => {
+    const fetch = fetchSequence([refreshResponse]);
+    const controller = createAuthController(fakeArea({ [SESSION_KEY]: SESSION }), { fetch });
+    expect(await controller.refresh()).toBe(REFRESHED.accessToken);
+    expect(fetch.calls).toEqual([`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`]);
   });
 
-  it('falls back to the bundled Supabase config when none is injected', async () => {
-    const controller = createAuthController(fakeArea(), {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-    });
-    expect(await controller.read()).toEqual({ ok: true, value: null });
-  });
-
-  it('reads a stored session', async () => {
-    const controller = createAuthController(fakeArea({ [SESSION_KEY]: SESSION }), {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-      config: CONFIG,
-    });
-    expect(await controller.read()).toEqual({ ok: true, value: SESSION });
-  });
-
-  it('surfaces corruption rather than crashing', async () => {
-    const controller = createAuthController(fakeArea({ [SESSION_KEY]: { accessToken: 123 } }), {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-      config: CONFIG,
-    });
+  it.each([
+    ['missing', undefined],
+    ['corrupt', { accessToken: 123 }],
+  ] as const)('exposes no credentials for a %s session', async (_, session) => {
+    const { controller, fetch, data } = setup(session);
     const result = await controller.read();
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.reason).toBe('corrupt-session');
+    if (session === undefined) expect(result).toEqual({ ok: true, value: null });
+    else expect(result).toMatchObject({ ok: false, error: { reason: 'corrupt-session' } });
+
+    expect(await controller.storedUserId()).toBeNull();
+    expect(await controller.extensionCredential()).toBeNull();
+    expect(await controller.accessToken()).toBeNull();
+    expect(await controller.userId()).toBeNull();
+    expect(await controller.refresh()).toBeNull();
+    expect(await controller.isLinked()).toBe(false);
+    expect(data.has(SESSION_KEY)).toBe(false);
+    expect(await controller.needsRelink()).toBe(session !== undefined);
+    expect(fetch.calls).toEqual([]);
   });
 
-  it('save persists and accessToken reads it back', async () => {
-    const area = fakeArea();
-    const controller = createAuthController(area, {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-      config: CONFIG,
-    });
+  it('persists a session and clears it on unlink', async () => {
+    const { controller, data } = setup(undefined, [{ status: 503 }]);
     await controller.save(SESSION);
-    expect(area.data.get(SESSION_KEY)).toEqual(SESSION);
+    expect(data.get(SESSION_KEY)).toEqual(SESSION);
+    expect(await controller.read()).toEqual({ ok: true, value: SESSION });
+    expect(await controller.isLinked()).toBe(true);
     expect(await controller.needsRelink()).toBe(false);
     expect(await controller.accessToken()).toBe('access-abc');
+    await controller.clear();
+    expect(data.has(SESSION_KEY)).toBe(false);
   });
 
-  it('reads an independent extension credential without refreshing or migrating it', async () => {
-    const extensionSession = { kind: 'extension' as const, token: 'zlx_token', userId: 'user-7' };
-    const fetchFn = fetchSequence([]);
-    const controller = createAuthController(fakeArea({ [SESSION_KEY]: extensionSession }), {
-      fetch: fetchFn,
-      config: CONFIG,
-    });
-
+  it('reads an extension credential without a refresh or migration', async () => {
+    const { controller, fetch } = setup(EXTENSION_SESSION);
+    expect(await controller.extensionCredential()).toBe('zlx_token');
     expect(await controller.accessToken()).toBe('zlx_token');
     expect(await controller.storedUserId()).toBe('user-7');
     expect(await controller.userId()).toBe('user-7');
-    expect(fetchFn.calls).toHaveLength(0);
+    expect(fetch.calls).toEqual([]);
   });
 
-  it('reads a legacy owner id without waiting for migration on the capture path', async () => {
-    const fetchFn = fetchSequence([new Error('capture must not make a request')]);
-    const controller = createAuthController(fakeArea({ [SESSION_KEY]: SESSION }), {
-      fetch: fetchFn,
-      config: CONFIG,
-    });
-
+  it('reads the legacy owner during capture without exposing the JWT as a credential', async () => {
+    const { controller, fetch } = setup(SESSION);
     expect(await controller.storedUserId()).toBe('user-1');
-    expect(fetchFn.calls).toHaveLength(0);
+    expect(await controller.extensionCredential()).toBeNull();
+    expect(fetch.calls).toEqual([]);
   });
 
-  it('silently migrates a valid legacy session to an independent credential', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const fetchFn = fetchSequence([
-      { status: 200, body: { token: 'zlx_migrated', userId: 'user-1' } },
+  const migrate = 'https://app.test/api/extension/migrate';
+  const refresh = 'https://proj.supabase.co/auth/v1/token?grant_type=refresh_token';
+  it.each([
+    { when: 'directly', prefix: [], calls: [migrate], token: SESSION.accessToken },
+    {
+      when: 'after one refresh',
+      prefix: [{ status: 401 }, refreshResponse],
+      calls: [migrate, refresh, migrate],
+      token: REFRESHED.accessToken,
+    },
+  ])('migrates a legacy session $when', async ({ prefix, calls, token }) => {
+    const credential = { token: 'zlx_migrated', userId: 'user-1' };
+    const { controller, data, fetch } = setup(SESSION, [
+      ...prefix,
+      { status: 200, body: credential },
     ]);
-    const controller = createAuthController(area, {
-      fetch: fetchFn,
-      config: CONFIG,
-      apiBaseUrl: 'https://app.test',
-    });
-
-    expect(await controller.accessToken()).toBe('zlx_migrated');
-    expect(area.data.get(SESSION_KEY)).toEqual({
-      kind: 'extension',
-      token: 'zlx_migrated',
-      userId: 'user-1',
-    });
+    expect(await controller.accessToken()).toBe(credential.token);
+    expect(data.get(SESSION_KEY)).toEqual({ kind: 'extension', ...credential });
     expect(await controller.needsRelink()).toBe(false);
-    expect(fetchFn.calls).toEqual(['https://app.test/api/extension/migrate']);
+    expect(fetch.calls).toEqual(calls);
+    expect(fetch.inits.at(-1)?.headers).toMatchObject({ authorization: `Bearer ${token}` });
   });
 
   it.each([
     ['network failure', new Error('offline')],
-    ['server failure', { status: 503, body: {} }],
+    ['server failure', { status: 503 }],
+    ['forbidden response', { status: 403 }],
     ['malformed JSON', { status: 200, malformed: true }],
     ['unexpected body', { status: 200, body: { token: '' } }],
-  ] as const)(
-    'keeps normal uploads working through a temporary migration %s',
-    async (_name, step) => {
-      const area = fakeArea({ [SESSION_KEY]: SESSION });
-      const controller = createAuthController(area, {
-        fetch: fetchSequence([step]),
-        config: CONFIG,
-      });
-
-      expect(await controller.accessToken()).toBe('access-abc');
-      expect(area.data.get(SESSION_KEY)).toEqual(SESSION);
-    },
-  );
-
-  it('keeps a legacy session usable when a migration endpoint rejects it non-terminally', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const controller = createAuthController(area, {
-      fetch: fetchSequence([{ status: 403, body: {} }]),
-      config: CONFIG,
-    });
-
-    expect(await controller.accessToken()).toBe('access-abc');
-    expect(area.data.get(SESSION_KEY)).toEqual(SESSION);
-  });
-
-  it('refreshes once then migrates when the legacy access token has expired', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const fetchFn = fetchSequence([
-      { status: 401, body: {} },
-      { status: 200, body: tokenBody },
-      { status: 200, body: { token: 'zlx_after-refresh', userId: 'user-1' } },
-    ]);
-    const controller = createAuthController(area, {
-      fetch: fetchFn,
-      config: CONFIG,
-      apiBaseUrl: 'https://app.test',
-    });
-
-    expect(await controller.accessToken()).toBe('zlx_after-refresh');
-    expect(area.data.get(SESSION_KEY)).toEqual({
-      kind: 'extension',
-      token: 'zlx_after-refresh',
-      userId: 'user-1',
-    });
-  });
-
-  it('falls back to the refreshed JWT when retry migration is temporarily unavailable', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const controller = createAuthController(area, {
-      fetch: fetchSequence([
-        { status: 401, body: {} },
-        { status: 200, body: tokenBody },
-        { status: 503, body: {} },
-      ]),
-      config: CONFIG,
-    });
-
-    expect(await controller.accessToken()).toBe('access-NEW');
-    expect(area.data.get(SESSION_KEY)).toEqual({
-      accessToken: 'access-NEW',
-      refreshToken: 'refresh-NEW',
-      userId: 'user-1',
-    });
-  });
-
-  it('requests the one-time relink when both the access and refreshed JWT are invalid', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const controller = createAuthController(area, {
-      fetch: fetchSequence([
-        { status: 401, body: {} },
-        { status: 200, body: tokenBody },
-        { status: 401, body: {} },
-      ]),
-      config: CONFIG,
-    });
-
-    expect(await controller.accessToken()).toBeNull();
-    expect(area.data.has(SESSION_KEY)).toBe(false);
-    expect(await controller.needsRelink()).toBe(true);
-  });
-
-  it('keeps a legacy session during a non-terminal refresh outage', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const controller = createAuthController(area, {
-      fetch: fetchSequence([
-        { status: 401, body: {} },
-        { status: 503, body: {} },
-      ]),
-      config: CONFIG,
-    });
-
-    expect(await controller.accessToken()).toBeNull();
-    expect(area.data.get(SESSION_KEY)).toEqual(SESSION);
+  ] as const)('keeps the original token after a migration %s', async (_, response) => {
+    const { controller, data } = setup(SESSION, [response]);
+    expect(await controller.accessToken()).toBe(SESSION.accessToken);
+    expect(data.get(SESSION_KEY)).toEqual(SESSION);
     expect(await controller.needsRelink()).toBe(false);
   });
 
-  it('requests relink when the legacy refresh token is terminally invalid', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const controller = createAuthController(area, {
-      fetch: fetchSequence([
-        { status: 401, body: {} },
-        { status: 400, body: {} },
-      ]),
-      config: CONFIG,
-    });
+  it('keeps the refreshed token if the second migration attempt hits an outage', async () => {
+    const { controller, data } = setup(SESSION, [
+      { status: 401 },
+      refreshResponse,
+      { status: 503 },
+    ]);
+    expect(await controller.accessToken()).toBe(REFRESHED.accessToken);
+    expect(data.get(SESSION_KEY)).toEqual(REFRESHED);
+  });
 
+  it('keeps the legacy session during a temporary refresh outage', async () => {
+    const { controller, data } = setup(SESSION, [{ status: 401 }, { status: 503 }]);
     expect(await controller.accessToken()).toBeNull();
-    expect(area.data.has(SESSION_KEY)).toBe(false);
-    expect(await controller.needsRelink()).toBe(true);
+    expect(data.get(SESSION_KEY)).toEqual(SESSION);
+    expect(await controller.needsRelink()).toBe(false);
   });
 
-  it('accessToken is null when signed out or corrupt', async () => {
-    const out = createAuthController(fakeArea(), {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-      config: CONFIG,
-    });
-    expect(await out.accessToken()).toBeNull();
-    const corrupt = createAuthController(fakeArea({ [SESSION_KEY]: 5 }), {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-      config: CONFIG,
-    });
-    expect(await corrupt.accessToken()).toBeNull();
-  });
-
-  it('isLinked reflects whether a readable session is stored', async () => {
-    const out = createAuthController(fakeArea(), {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-      config: CONFIG,
-    });
-    expect(await out.isLinked()).toBe(false);
-    const linkedIn = createAuthController(fakeArea({ [SESSION_KEY]: SESSION }), {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-      config: CONFIG,
-    });
-    expect(await linkedIn.isLinked()).toBe(true);
-  });
-
-  it('clears a corrupt session and exposes the agreed one-time relink state', async () => {
-    const area = fakeArea({ [SESSION_KEY]: { bad: true } });
-    const controller = createAuthController(area, {
-      fetch: fetchSequence([]),
-      config: CONFIG,
-    });
-
-    expect(await controller.isLinked()).toBe(false);
-    expect(area.data.has(SESSION_KEY)).toBe(false);
+  it.each([
+    ['refresh token', [{ status: 400 }]],
+    ['refreshed JWT', [refreshResponse, { status: 401 }]],
+  ] as const)('requires relinking after the server rejects the %s', async (_, retry) => {
+    const { controller, data } = setup(SESSION, [{ status: 401 }, ...retry]);
+    expect(await controller.accessToken()).toBeNull();
+    expect(data.has(SESSION_KEY)).toBe(false);
     expect(await controller.needsRelink()).toBe(true);
   });
 
   it('uses an explicit Chrome identity PKCE redirect and stores only the returned credential', async () => {
-    const area = fakeArea();
     const identity = fakeIdentity((authorizeUrl) => {
       const url = new URL(authorizeUrl);
       expect(url.pathname).toBe('/api/extension/link/authorize');
@@ -530,76 +291,50 @@ describe('createAuthController', () => {
       expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
       return `https://extension-id.chromiumapp.org/zetalog-link?code=one-time-code&state=${state ?? ''}`;
     });
-    const fetchFn = fetchSequence([
-      { status: 200, body: { supported: true } },
-      { status: 200, body: { credential: 'zlx_opaque', userId: 'user-7' } },
-    ]);
-    const controller = createAuthController(area, {
-      fetch: fetchFn,
-      config: CONFIG,
-      apiBaseUrl: 'https://app.test',
+    const { controller, data, fetch } = setup(
+      undefined,
+      [supported, { status: 200, body: { credential: 'zlx_opaque', userId: 'user-7' } }],
       identity,
-    });
+    );
 
     expect(await controller.beginLink()).toEqual({ ok: true });
     expect(identity.authorizeUrls).toHaveLength(1);
-    expect(fetchFn.calls).toEqual([
+    expect(fetch.calls).toEqual([
       'https://app.test/api/extension/link/status?redirect_uri=https%3A%2F%2Fextension-id.chromiumapp.org%2Fzetalog-link',
       'https://app.test/api/extension/link/token',
     ]);
-    const exchangeBody: unknown = JSON.parse(fetchFn.inits[1]?.body as string);
+    const exchangeBody: unknown = JSON.parse(fetch.inits[1]?.body as string);
     expect(exchangeBody).toMatchObject({
       code: 'one-time-code',
       redirectUri: 'https://extension-id.chromiumapp.org/zetalog-link',
     });
-    const codeVerifier =
-      typeof exchangeBody === 'object' && exchangeBody !== null && 'codeVerifier' in exchangeBody
-        ? exchangeBody.codeVerifier
-        : undefined;
-    expect(codeVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(area.data.get(SESSION_KEY)).toEqual({
+    expect(exchangeBody).toHaveProperty(
+      'codeVerifier',
+      expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+    );
+    expect(data.get(SESSION_KEY)).toEqual({
       kind: 'extension',
       token: 'zlx_opaque',
       userId: 'user-7',
     });
   });
 
-  it('rejects a mismatched identity callback before a code exchange', async () => {
-    const fetchFn = fetchSequence([{ status: 200, body: { supported: true } }]);
-    const controller = createAuthController(fakeArea(), {
-      fetch: fetchFn,
-      config: CONFIG,
-      identity: fakeIdentity(
-        () => 'https://extension-id.chromiumapp.org/not-our-redirect?code=x&state=y',
-      ),
-    });
-
-    expect(await controller.beginLink()).toEqual({ ok: false, error: 'invalid-callback' });
-    expect(fetchFn.calls).toHaveLength(1);
+  it.each([
+    [
+      'invalid-callback',
+      (): string => 'https://extension-id.chromiumapp.org/not-our-redirect?code=x&state=y',
+    ],
+    ['cancelled', () => Promise.reject(new Error('The user did not approve access.'))],
+  ] as const)('stops before the code exchange on %s', async (error, complete) => {
+    const { controller, fetch } = setup(undefined, [supported], fakeIdentity(complete));
+    expect(await controller.beginLink()).toEqual({ ok: false, error });
+    expect(fetch.calls).toHaveLength(1);
   });
 
-  it('fails closed when Chrome cancels the interactive identity window', async () => {
-    const fetchFn = fetchSequence([{ status: 200, body: { supported: true } }]);
-    const identity: IdentityApi = {
-      getRedirectURL: () => 'https://extension-id.chromiumapp.org/zetalog-link',
-      launchWebAuthFlow: () => Promise.reject(new Error('The user did not approve access.')),
-    };
-    const controller = createAuthController(fakeArea(), {
-      fetch: fetchFn,
-      config: CONFIG,
-      identity,
-    });
-
-    expect(await controller.beginLink()).toEqual({ ok: false, error: 'cancelled' });
-    expect(fetchFn.calls).toHaveLength(1);
-  });
-
-  it('fails closed when link initiation lacks the service-worker identity API', async () => {
-    const fetchFn = fetchSequence([]);
-    const controller = createAuthController(fakeArea(), { fetch: fetchFn, config: CONFIG });
-
+  it('requires Chrome Identity to initiate linking', async () => {
+    const { controller, fetch } = setup();
     expect(await controller.beginLink()).toEqual({ ok: false, error: 'identity-unavailable' });
-    expect(fetchFn.calls).toEqual([]);
+    expect(fetch.calls).toEqual([]);
   });
 
   it.each([
@@ -610,12 +345,7 @@ describe('createAuthController', () => {
     'stops before Chrome Identity when the link preflight has a %s',
     async (_name, step, error) => {
       const identity = fakeIdentity(() => undefined);
-      const controller = createAuthController(fakeArea(), {
-        fetch: fetchSequence([step]),
-        config: CONFIG,
-        identity,
-      });
-
+      const { controller } = setup(undefined, [step], identity);
       expect(await controller.beginLink()).toEqual({ ok: false, error });
       expect(identity.authorizeUrls).toEqual([]);
     },
@@ -631,132 +361,103 @@ describe('createAuthController', () => {
       const state = new URL(authorizeUrl).searchParams.get('state');
       return `https://extension-id.chromiumapp.org/zetalog-link?code=one-time-code&state=${state ?? ''}`;
     });
-    const area = fakeArea();
-    const controller = createAuthController(area, {
-      fetch: fetchSequence([{ status: 200, body: { supported: true } }, step]),
-      config: CONFIG,
-      identity,
-    });
-
+    const { controller, data } = setup(undefined, [supported, step], identity);
     expect(await controller.beginLink()).toEqual({ ok: false, error: 'exchange-failed' });
-    expect(area.data.has(SESSION_KEY)).toBe(false);
+    expect(data.has(SESSION_KEY)).toBe(false);
   });
 
-  it('clear removes the stored session', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const controller = createAuthController(area, {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-      config: CONFIG,
-    });
-    await controller.clear();
-    expect(area.data.has(SESSION_KEY)).toBe(false);
-  });
-
-  it('refresh exchanges the stored refresh token, persists, and returns the new access token', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const controller = createAuthController(area, {
-      fetch: fetchOnce(() => ({ status: 200, body: tokenBody })),
-      config: CONFIG,
-    });
-    const token = await controller.refresh();
-    expect(token).toBe('access-NEW');
-    expect(area.data.get(SESSION_KEY)).toEqual({
-      accessToken: 'access-NEW',
-      refreshToken: 'refresh-NEW',
-      userId: 'user-1',
-    });
-  });
-
-  it('refresh returns null and leaves the session untouched when there is none', async () => {
-    const controller = createAuthController(fakeArea(), {
-      fetch: fetchOnce(() => ({ status: 200, body: {} })),
-      config: CONFIG,
-    });
-    expect(await controller.refresh()).toBeNull();
-  });
-
-  it('refresh returns null on a corrupt stored session', async () => {
-    const controller = createAuthController(fakeArea({ [SESSION_KEY]: { nope: true } }), {
-      fetch: fetchOnce(() => ({ status: 200, body: tokenBody })),
-      config: CONFIG,
-    });
-    expect(await controller.refresh()).toBeNull();
-  });
-
-  it('refresh invalidates an opaque credential so the popup asks for one relink', async () => {
-    const area = fakeArea({
-      [SESSION_KEY]: { kind: 'extension', token: 'zlx_invalid', userId: 'user-1' },
-    });
-    const controller = createAuthController(area, {
-      fetch: fetchSequence([]),
-      config: CONFIG,
-    });
-
-    expect(await controller.refresh()).toBeNull();
-    expect(area.data.has(SESSION_KEY)).toBe(false);
-    expect(await controller.needsRelink()).toBe(true);
-  });
-
-  it('refresh is single-flight: concurrent callers share one token exchange', async () => {
-    let fetches = 0;
-    const counting: FetchLike = () => {
-      fetches += 1;
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(tokenBody) });
-    };
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const controller = createAuthController(area, { fetch: counting, config: CONFIG });
-
+  it('shares a single token exchange and persists the new session', async () => {
+    const { controller, fetch, data } = setup(SESSION, [refreshResponse]);
     const tokens = await Promise.all([controller.refresh(), controller.refresh()]);
-
-    expect(fetches).toBe(1); // one exchange, not two
+    expect(fetch.calls).toHaveLength(1);
     expect(tokens).toEqual(['access-NEW', 'access-NEW']);
-    expect(area.data.get(SESSION_KEY)).toEqual({
-      accessToken: 'access-NEW',
-      refreshToken: 'refresh-NEW',
-      userId: 'user-1',
-    });
+    expect(data.get(SESSION_KEY)).toEqual(REFRESHED);
   });
 
-  it('refresh returns null when the network exchange fails', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const controller = createAuthController(area, {
-      fetch: fetchOnce(() => ({ status: 401, body: {} })),
-      config: CONFIG,
-    });
+  it.each([
+    ['extension credential', EXTENSION_SESSION, []],
+    ['legacy token', SESSION, [{ status: 401 }]],
+  ] as const)('clears an invalid %s and requests relinking', async (_, session, responses) => {
+    const { controller, data, fetch } = setup(session, responses);
     expect(await controller.refresh()).toBeNull();
-    expect(area.data.has(SESSION_KEY)).toBe(false);
+    expect(data.has(SESSION_KEY)).toBe(false);
     expect(await controller.needsRelink()).toBe(true);
+    expect(fetch.calls).toHaveLength(responses.length);
   });
 
-  it('refresh keeps the legacy session and does not request relink on a temporary failure', async () => {
-    const area = fakeArea({ [SESSION_KEY]: SESSION });
-    const controller = createAuthController(area, {
-      fetch: fetchSequence([new Error('offline')]),
-      config: CONFIG,
-    });
-    expect(await controller.refresh()).toBeNull();
-    expect(area.data.get(SESSION_KEY)).toEqual(SESSION);
-    expect(await controller.needsRelink()).toBe(false);
+  it.each([new Error('offline'), { status: 429 }])(
+    'keeps the session on a transient refresh failure',
+    async (response) => {
+      const { controller, data } = setup(SESSION, [response]);
+      expect(await controller.refresh()).toBeNull();
+      expect(data.get(SESSION_KEY)).toEqual(SESSION);
+      expect(await controller.needsRelink()).toBe(false);
+    },
+  );
+
+  it('discards a stale storage read when a different account links', async () => {
+    const { controller, fetch } = setup(SESSION);
+    const token = controller.accessToken();
+    await controller.save(EXTENSION_SESSION);
+    expect(await token).toBe('zlx_token');
+    expect(fetch.calls).toHaveLength(0);
   });
 
-  it('userId returns null when no readable or migratable session exists', async () => {
-    const controller = createAuthController(fakeArea(), {
-      fetch: fetchSequence([]),
-      config: CONFIG,
+  it('keeps an explicit unlink when a previous link finishes late', async () => {
+    const identity = fakeIdentity((url) => {
+      const state = new URL(url).searchParams.get('state');
+      return `https://extension-id.chromiumapp.org/zetalog-link?code=late&state=${state ?? ''}`;
     });
-    expect(await controller.userId()).toBeNull();
+    const { controller, data } = setup(
+      SESSION,
+      [supported, { status: 200, body: { credential: 'zlx_late', userId: 'user-1' } }],
+      identity,
+    );
+    const link = controller.beginLink();
+    await controller.clear();
+    expect(await link).toEqual({ ok: false, error: 'cancelled' });
+    expect(data.has(SESSION_KEY)).toBe(false);
   });
+
+  it('ignores a delayed 401 for a previous credential', async () => {
+    const { controller, data } = setup(EXTENSION_SESSION);
+    expect(await controller.refresh('zlx_old')).toBeNull();
+    expect(data.get(SESSION_KEY)).toEqual(EXTENSION_SESSION);
+  });
+
+  it.each(['accessToken', 'refresh'] as const)(
+    'cannot restore an unlinked session after %s',
+    async (method) => {
+      const area = fakeArea({ [SESSION_KEY]: SESSION });
+      const controller = createAuthController(area, {
+        fetch: async () => {
+          await controller.clear();
+          return {
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve(
+                method === 'refresh'
+                  ? refreshResponse.body
+                  : { token: 'zlx_late', userId: 'user-1' },
+              ),
+          };
+        },
+      });
+      expect(await controller[method]()).toBeNull();
+      expect(await controller.read()).toEqual({ ok: true, value: null });
+    },
+  );
 
   it('userId fails closed if storage disappears between token and owner reads', async () => {
-    const extensionSession = { kind: 'extension' as const, token: 'zlx_token', userId: 'user-7' };
     let reads = 0;
-    const area = fakeArea({ [SESSION_KEY]: extensionSession });
+    const area = fakeArea({ [SESSION_KEY]: EXTENSION_SESSION });
     const controller = createAuthController(
       {
         ...area,
         get: (key) => {
           reads += 1;
-          return Promise.resolve(reads === 1 ? { [key]: extensionSession } : {});
+          return Promise.resolve(reads === 1 ? { [key]: EXTENSION_SESSION } : {});
         },
       },
       { fetch: fetchSequence([]), config: CONFIG },
@@ -772,43 +473,5 @@ describe('createAuthController', () => {
     });
     expect(await missing.needsRelink()).toBe(false);
     expect(await corrupt.needsRelink()).toBe(false);
-  });
-
-  it('reads an opaque credential without migration or network traffic', async () => {
-    const area = fakeArea({
-      [SESSION_KEY]: { kind: 'extension', token: 'zlx_stored', userId: 'user-1' },
-    });
-    const fetchFn = fetchSequence([]);
-    const controller = createAuthController(area, { fetch: fetchFn, config: CONFIG });
-
-    expect(await controller.extensionCredential()).toBe('zlx_stored');
-    expect(fetchFn.calls).toEqual([]);
-  });
-
-  it('never exposes a legacy, missing, or corrupt session as an opaque credential', async () => {
-    const legacy = createAuthController(fakeArea({ [SESSION_KEY]: SESSION }), {
-      fetch: fetchSequence([]),
-      config: CONFIG,
-    });
-    const missing = createAuthController(fakeArea(), { fetch: fetchSequence([]), config: CONFIG });
-    const corrupt = createAuthController(fakeArea({ [SESSION_KEY]: { token: 9 } }), {
-      fetch: fetchSequence([]),
-      config: CONFIG,
-    });
-
-    expect(await legacy.extensionCredential()).toBeNull();
-    expect(await missing.extensionCredential()).toBeNull();
-    expect(await corrupt.extensionCredential()).toBeNull();
-  });
-
-  it('returns no stored owner for a missing or corrupt session without attempting migration', async () => {
-    const missing = createAuthController(fakeArea(), { fetch: fetchSequence([]), config: CONFIG });
-    const corrupt = createAuthController(fakeArea({ [SESSION_KEY]: { userId: 9 } }), {
-      fetch: fetchSequence([]),
-      config: CONFIG,
-    });
-
-    expect(await missing.storedUserId()).toBeNull();
-    expect(await corrupt.storedUserId()).toBeNull();
   });
 });

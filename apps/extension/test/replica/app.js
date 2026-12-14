@@ -1,9 +1,4 @@
-// Deterministic, dependency-free reimplementation of the Zetamac game engine for
-// the extension e2e (test/replica/game.html). It reproduces the real page's
-// observable behaviour — problems, running score, input-clear on accept, the
-// countdown, and disabling the input at game over — from a FIXED SEED so runs
-// are reproducible. It is intentionally not wired to any network/log endpoint.
-
+// A fixed problem stream keeps offline recorder runs reproducible.
 /** mulberry32 — a small deterministic PRNG so the problem stream is fixed. */
 function makeRng(seed) {
   let a = seed >>> 0;

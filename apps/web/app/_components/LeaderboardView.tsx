@@ -1,4 +1,4 @@
-import type { RankableDuration } from '@zetalog/shared';
+import { RANKABLE_DURATIONS, type RankableDuration } from '@zetalog/shared';
 import Link from 'next/link';
 
 import type { UniversityOption } from '@/lib/db/queries';
@@ -9,30 +9,18 @@ import { UniBadge } from './UniBadge';
 import { UniversityFilter } from './UniversityFilter';
 import { ViewerRowHighlight } from './ViewerRowHighlight';
 
-/** Tab order: 120s default, then 60s, 30s. */
-const DURATION_TABS: readonly RankableDuration[] = [120, 60, 30];
+const DURATION_TABS = RANKABLE_DURATIONS.toReversed();
 
 interface LeaderboardViewProps {
   readonly title: string;
-  /** Optional one-liner under the title (the global board runs without one). */
-  readonly subtitle?: string | undefined;
   readonly entries: readonly LeaderboardEntry[];
   readonly duration: RankableDuration;
   readonly uniOptions: readonly UniversityOption[];
   readonly currentSlug: string | null;
-  /** University badges are shown on the global board, redundant on a uni board. */
-  readonly showBadges: boolean;
-  /** A university board's own mark, branded large in the masthead. */
-  readonly universityBadge?: { readonly slug: string; readonly name: string } | undefined;
 }
 
-/**
- * The shared leaderboard surface: an editorial masthead — eyebrow,
- * maroon rule, duration tabs as large index numerals — over a ruled ledger
- * table. Server-rendered and identity-free (the
- * viewer's own row is decorated client-side by ViewerRowHighlight).
- */
 export function LeaderboardView(props: LeaderboardViewProps): React.JSX.Element {
+  const showBadges = props.currentSlug === null;
   const basePath = props.currentSlug === null ? '/' : `/uni/${props.currentSlug}`;
 
   return (
@@ -44,16 +32,11 @@ export function LeaderboardView(props: LeaderboardViewProps): React.JSX.Element 
         <div className="masthead__row">
           <div>
             <div className="board-title-row">
-              {props.universityBadge !== undefined ? (
-                <UniBadge
-                  slug={props.universityBadge.slug}
-                  name={props.universityBadge.name}
-                  size="masthead"
-                />
+              {props.currentSlug !== null ? (
+                <UniBadge slug={props.currentSlug} name={props.title} size="masthead" />
               ) : null}
               <h1 className="display board-title">{props.title}</h1>
             </div>
-            {props.subtitle !== undefined ? <p className="meta">{props.subtitle}</p> : null}
           </div>
         </div>
       </header>
@@ -92,7 +75,7 @@ export function LeaderboardView(props: LeaderboardViewProps): React.JSX.Element 
                       #
                     </th>
                     <th scope="col">Player</th>
-                    {props.showBadges ? (
+                    {showBadges ? (
                       <th className="ltable__badge-h" scope="col" aria-label="Badge" />
                     ) : null}
                     <th className="ltable__games-h" scope="col">
@@ -106,10 +89,10 @@ export function LeaderboardView(props: LeaderboardViewProps): React.JSX.Element 
                 <tbody>
                   {props.entries.map((entry, index) => (
                     <LeaderboardRow
-                      key={entry.user_id}
+                      key={entry.display_name}
                       entry={entry}
                       rank={index + 1}
-                      showBadges={props.showBadges}
+                      showBadges={showBadges}
                     />
                   ))}
                 </tbody>
@@ -119,10 +102,8 @@ export function LeaderboardView(props: LeaderboardViewProps): React.JSX.Element 
         </div>
       </div>
 
-      {/* The board above is a cached, identity-free server render. This client
-          component highlights the viewer's own row after hydration, so the HTML
-          stays cacheable and signed-out visitors cost zero auth work. */}
-      <ViewerRowHighlight showAddBadge={props.showBadges} />
+      {/* Reapply the highlight after changing duration or university. */}
+      <ViewerRowHighlight key={`${basePath}?${String(props.duration)}`} showAddBadge={showBadges} />
     </section>
   );
 }
@@ -156,9 +137,6 @@ function LeaderboardRow({
 }
 
 function LeaderboardBadge({ entry }: { entry: LeaderboardEntry }): React.JSX.Element | null {
-  // Service-managed badges take precedence over university marks and do not
-  // link to a university board. Ordinary university marks keep their existing
-  // link. The viewer's own add-badge affordance is mounted client-side.
   const badge = leaderboardBadgeForEntry(entry);
   if (badge === null) return null;
   if (badge.kind === 'service') {

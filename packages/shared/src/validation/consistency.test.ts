@@ -48,11 +48,18 @@ describe('checkConsistency', () => {
     expect(rules).toContain('non-monotonic-timestamps');
   });
 
-  it('flags events beyond the configured duration plus tolerance', () => {
-    const bad = record({ events: [{ kind: 'problem', at: 122_001, text: '3 + 4' }] });
-    const rules = checkConsistency(bad, recomputed({ score: 0 })).map((v) => v.rule);
-    expect(rules).toContain('exceeds-duration');
-  });
+  it.each([
+    [120_000, 122_001],
+    [5_000, 7_001],
+    [125_000, 122_001],
+  ])(
+    'checks the last event against the earlier of the recording and timer limits (%d, %d)',
+    (playedMs, at) => {
+      const bad = record({ playedMs, events: [{ kind: 'problem', at, text: '3 + 4' }] });
+      const rules = checkConsistency(bad, recomputed({ score: 0 })).map((v) => v.rule);
+      expect(rules).toContain('exceeds-duration');
+    },
+  );
 
   it('accepts an event exactly at the tolerance boundary', () => {
     const edge = record({ events: [{ kind: 'problem', at: 122_000, text: '3 + 4' }] });

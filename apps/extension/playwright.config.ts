@@ -1,12 +1,9 @@
 import { defineConfig } from '@playwright/test';
 
-/**
- * Playwright config for the extension e2e. The required suite
- * loads the built extension against an OFFLINE Zetamac replica — never the live
- * site, never Docker — so it is safe to run in CI. Serial, single worker: the
- * tests share one persistent browser context with the extension loaded.
- */
+import { localServer } from '../web/e2e/local-stack.js';
+
 export default defineConfig({
+  ...localServer(),
   testDir: './e2e',
   fullyParallel: false,
   workers: 1,

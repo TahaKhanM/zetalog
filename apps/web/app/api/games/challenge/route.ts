@@ -15,7 +15,6 @@ export function OPTIONS(): Response {
   return new Response(null, { status: 204, headers: CHALLENGE_CORS_HEADERS });
 }
 
-/** Start evidence is transparent and optional: offline capture never waits on it. */
 export async function POST(request: Request): Promise<Response> {
   const service = createServiceClient();
   return handleGameChallengePost(request, {

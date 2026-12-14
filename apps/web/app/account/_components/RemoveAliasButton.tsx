@@ -3,11 +3,6 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-/**
- * Remove the verified university email. The alias and the badge are
- * one system, so the first click asks for confirmation and spells that out.
- * Re-verifying on /verify restores both.
- */
 export function RemoveAliasButton(): React.JSX.Element {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);

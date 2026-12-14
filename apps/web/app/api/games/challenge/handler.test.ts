@@ -18,9 +18,9 @@ function request(token: string | null = TOKEN): Request {
 
 function deps(over: Partial<GameChallengeDeps> = {}) {
   return {
-    authenticate: vi.fn(async () => Promise.resolve(USER_ID)),
-    consumeLimit: vi.fn(async () => Promise.resolve(true)),
-    createChallenge: vi.fn(async () =>
+    authenticate: vi.fn(() => Promise.resolve(USER_ID)),
+    consumeLimit: vi.fn(() => Promise.resolve(true)),
+    createChallenge: vi.fn(() =>
       Promise.resolve({
         challengeId: '22222222-2222-4222-8222-222222222222',
         nonce: 'zlc_example',
@@ -36,7 +36,7 @@ describe('game challenge admission', () => {
     expect((await handleGameChallengePost(request(null), missing)).status).toBe(401);
     expect(missing.consumeLimit).not.toHaveBeenCalled();
 
-    const invalid = deps({ authenticate: vi.fn(async () => Promise.resolve(null)) });
+    const invalid = deps({ authenticate: vi.fn(() => Promise.resolve(null)) });
     expect((await handleGameChallengePost(request(), invalid)).status).toBe(401);
     expect(invalid.consumeLimit).not.toHaveBeenCalled();
   });
@@ -51,13 +51,13 @@ describe('game challenge admission', () => {
   });
 
   it('returns a friction-free fallback when the limit is exhausted', async () => {
-    const dependencies = deps({ consumeLimit: vi.fn(async () => Promise.resolve(false)) });
+    const dependencies = deps({ consumeLimit: vi.fn(() => Promise.resolve(false)) });
     const response = await handleGameChallengePost(request(), dependencies);
     expect(response.status).toBe(429);
     await expect(response.json()).resolves.toMatchObject({
       error: {
         code: 'rate-limited',
-        message: 'Challenge limit reached; this game can still sync normally.',
+        message: 'This game can still sync without a challenge.',
       },
     });
     expect(dependencies.createChallenge).not.toHaveBeenCalled();

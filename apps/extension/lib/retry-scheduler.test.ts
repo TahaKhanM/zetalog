@@ -42,6 +42,14 @@ describe('nextRetryAlarmAt', () => {
     ).toBe(NOW + 90_000);
   });
 
+  it('finds the earliest retry in a large offline queue', () => {
+    const queue = new Array<ReturnType<typeof entry>>(200_000).fill(entry(NOW + 120_000));
+    queue.push(entry(NOW + 90_000));
+    expect(nextRetryAlarmAt({ nowMs: NOW, linked: true, queue, pendingRevocations: 0 })).toBe(
+      NOW + 90_000,
+    );
+  });
+
   it('keeps offline unlink revocation alive and lets it beat a later game retry', () => {
     expect(nextRetryAlarmAt({ nowMs: NOW, linked: false, queue: [], pendingRevocations: 1 })).toBe(
       NOW + REVOCATION_RETRY_MS,

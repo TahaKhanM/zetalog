@@ -3,15 +3,12 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
+import { useViewer } from '@/app/_components/ViewerProvider';
 import { isValidDisplayName } from '@/lib/profile';
 
-/**
- * Display-name onboarding / change. Validates locally with the same rule as the
- * server and DB, posts to /api/profile, and maps the 409 to a "taken" message.
- * On success it refreshes so the dashboard renders with the new name.
- */
 export function DisplayNameForm({ current }: { current: string | null }): React.JSX.Element {
   const router = useRouter();
+  const { refresh } = useViewer();
   const [value, setValue] = useState(current ?? '');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -40,6 +37,7 @@ export function DisplayNameForm({ current }: { current: string | null }): React.
         return;
       }
       setSaved(true);
+      refresh();
       router.refresh();
     } catch {
       setError('Network error while saving.');
@@ -55,12 +53,14 @@ export function DisplayNameForm({ current }: { current: string | null }): React.
         <input
           className="field"
           value={value}
+          disabled={saving}
           maxLength={15}
           autoComplete="off"
           placeholder="3 to 15 characters"
           onChange={(event) => {
             setValue(event.target.value);
             setSaved(false);
+            setError(null);
           }}
         />
       </label>

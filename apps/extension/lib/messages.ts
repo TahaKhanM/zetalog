@@ -25,20 +25,7 @@ export type CapturePortRequest = z.infer<typeof capturePortRequestSchema>;
 /** The background acknowledges a validated port before records are sent. */
 export const capturePortResponseSchema = z.object({ type: z.literal(CAPTURE_READY_TYPE) });
 
-/**
- * The runtime message protocol between the extension's surfaces and its
- * background service worker. The link content script and popup send
- * `zl-begin-link` only after an explicit user click; the popup also sends
- * `zl-drain` (sync now), `zl-unlink`, the leaderboard-privacy
- * `zl-get-profile` / `zl-set-privacy`, and `zl-backfill` (pull the account's
- * game history); the Zetamac content script sends completed records to the
- * background for durable storage and queueing. Profile requests are routed through the
- * background because it owns token refresh. Capture records use only the
- * separately validated, navigation-safe port above; they are deliberately not
- * accepted on this broader one-off message channel. The background validates
- * every message with {@link bgRequestSchema} before acting. Credentials never
- * cross this message protocol or appear in logs.
- */
+// The worker owns credentials. Game records travel only on the sender-validated capture port.
 export const bgRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('zl-begin-link') }),
   z.object({ type: z.literal('zl-drain') }),
@@ -46,19 +33,14 @@ export const bgRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('zl-remove-game'), id: z.uuid() }),
   z.object({ type: z.literal('zl-restore-game'), id: z.uuid() }),
   z.object({ type: z.literal('zl-unlink') }),
-  z.object({ type: z.literal('zl-get-profile') }),
-  z.object({ type: z.literal('zl-set-privacy'), optOut: z.boolean() }),
+  z.object({ type: z.literal('zl-get-profile'), userId: z.string().min(1) }),
+  z.object({ type: z.literal('zl-set-privacy'), userId: z.string().min(1), optOut: z.boolean() }),
   z.object({ type: z.literal('zl-backfill') }),
 ]);
 
 /** A message the background handles. */
 export type BgRequest = z.infer<typeof bgRequestSchema>;
 
-/**
- * The background's reply. `ok` is false on a rejected/unrecognised request or an
- * auth/network failure. `leaderboardOptOut` is present only on a successful
- * `zl-get-profile` reply.
- */
 export interface BgResponse {
   readonly ok: boolean;
   /** Present when an interactive link failed before a credential was stored. */

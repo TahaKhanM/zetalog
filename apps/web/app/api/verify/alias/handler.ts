@@ -1,16 +1,7 @@
 import { apiError, apiJson } from '@/lib/http';
 
-/**
- * The testable core of `DELETE /api/verify/alias`: remove the user's
- * verified university email. The alias and the badge are one system, so
- * removal clears both. Idempotent: removing when nothing is verified still
- * answers 200. Re-verifying later restores both.
- */
-
-/** Injected dependencies for the core handler. */
 export interface AliasDeleteDeps {
   authenticate: () => Promise<string | null>;
-  /** Delete verified alias rows and clear the profile badge columns. */
   removeAlias: (userId: string) => Promise<void>;
 }
 

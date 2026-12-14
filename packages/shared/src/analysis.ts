@@ -1,77 +1,24 @@
-import { parseProblem, solve, type Operator, type Problem } from './problems';
+import type { Operator, Problem } from './problems';
 import { median } from './quarantine';
 import type { GameEvent } from './schemas';
+import { recomputeScore, type ProblemOutcome } from './score';
 
-/**
- * Per-problem practice analysis over recorded event streams: where time goes
- * by operation, which times tables drag, which skills (carrying, borrowing,
- * big tables) run slow, and the individual problems that took longest.
- *
- * Pure functions over telemetry — no I/O, no clocks. Only VERIFIED
- * solves participate: an unverified accept says nothing about skill.
- */
+export type SolvedProblem = Pick<
+  ProblemOutcome,
+  'text' | 'problem' | 'answer' | 'solveMs' | 'corrections'
+>;
 
-/** One verified solve: the parsed problem plus how the player got there. */
-export interface SolvedProblem {
-  /** The problem text as displayed (e.g. "84 ÷ 12"). */
-  readonly text: string;
-  readonly problem: Problem;
-  readonly answer: number;
-  /** Time from the problem appearing to the answer being accepted. */
-  readonly solveMs: number;
-  /** Backspace-like edits while typing (value snapshots that shrank). */
-  readonly corrections: number;
-}
-
-/**
- * Extract every verified solve from an event stream, mirroring
- * `recomputeScore`'s verification rule (final input equals the true answer and
- * the reported answer agrees). Unparseable problems, mismatched answers, and
- * orphan accepts are skipped — they carry no skill signal.
- */
+/** Practice analysis uses exactly the answers counted by score replay. */
 export function solvedProblems(events: readonly GameEvent[]): SolvedProblem[] {
-  const solved: SolvedProblem[] = [];
-  let current: { readonly text: string; readonly at: number } | null = null;
-  let lastValue = '';
-  let corrections = 0;
-
-  for (const event of events) {
-    switch (event.kind) {
-      case 'problem': {
-        current = { text: event.text, at: event.at };
-        lastValue = '';
-        corrections = 0;
-        break;
-      }
-      case 'input': {
-        if (event.value.length < lastValue.length) corrections += 1;
-        lastValue = event.value;
-        break;
-      }
-      case 'accepted': {
-        if (current !== null) {
-          const parsed = parseProblem(current.text);
-          if (parsed.ok) {
-            const answer = solve(parsed.value);
-            if (lastValue.trim() === String(answer) && event.answer === answer) {
-              solved.push({
-                text: current.text,
-                problem: parsed.value,
-                answer,
-                solveMs: event.at - current.at,
-                corrections,
-              });
-            }
-          }
-        }
-        current = null;
-        lastValue = '';
-        corrections = 0;
-        break;
-      }
-    }
-  }
-  return solved;
+  return recomputeScore(events)
+    .outcomes.filter((outcome) => outcome.verified)
+    .map(({ text, problem, answer, solveMs, corrections }) => ({
+      text,
+      problem,
+      answer,
+      solveMs,
+      corrections,
+    }));
 }
 
 /** Aggregate speed for one operation. */
@@ -139,21 +86,13 @@ export function factStats(problems: readonly SolvedProblem[]): FactStat[] {
 
 /** A named skill area with its solve count and median time. */
 export interface SkillBucket {
-  readonly key:
-    | 'add-plain'
-    | 'add-carry'
-    | 'sub-plain'
-    | 'sub-borrow'
-    | 'mul-small'
-    | 'mul-large'
-    | 'div-small'
-    | 'div-large';
+  readonly key: keyof typeof BUCKET_LABELS;
   readonly label: string;
   readonly solved: number;
   readonly medianSolveMs: number;
 }
 
-const BUCKET_LABELS: Record<SkillBucket['key'], string> = {
+const BUCKET_LABELS = {
   'add-plain': 'Addition, no carry',
   'add-carry': 'Addition with carrying',
   'sub-plain': 'Subtraction, no borrow',
@@ -164,28 +103,34 @@ const BUCKET_LABELS: Record<SkillBucket['key'], string> = {
   'div-large': '÷ by 7–12',
 };
 
-const BUCKET_ORDER: readonly SkillBucket['key'][] = [
-  'add-plain',
-  'add-carry',
-  'sub-plain',
-  'sub-borrow',
-  'mul-small',
-  'mul-large',
-  'div-small',
-  'div-large',
-];
+const BUCKET_ORDER = Object.keys(BUCKET_LABELS);
 
-/** The skill bucket a single problem belongs to. */
-function bucketOf(problem: Problem): SkillBucket['key'] {
-  switch (problem.op) {
+// A carry can start in any column, including the tens in 60 + 50.
+// Borrowing in a - b is equivalent to carrying in (a - b) + b.
+function hasCarry(left: number, right: number): boolean {
+  while (left > 0 && right > 0) {
+    if ((left % 10) + (right % 10) >= 10) return true;
+    left = Math.floor(left / 10);
+    right = Math.floor(right / 10);
+  }
+  return false;
+}
+
+function bucketOf({ left, right, op }: Problem): SkillBucket['key'] | null {
+  // Custom settings can generate signed problems or facts outside the labelled tables.
+  if (left < 0 || right < 0) return null;
+  switch (op) {
     case '+':
-      return (problem.left % 10) + (problem.right % 10) >= 10 ? 'add-carry' : 'add-plain';
+      return hasCarry(left, right) ? 'add-carry' : 'add-plain';
     case '-':
-      return problem.left % 10 < problem.right % 10 ? 'sub-borrow' : 'sub-plain';
+      if (left < right) return null;
+      return hasCarry(left - right, right) ? 'sub-borrow' : 'sub-plain';
     case '*':
-      return problem.left >= 7 ? 'mul-large' : 'mul-small';
+      if (left < 2 || left > 12) return null;
+      return left >= 7 ? 'mul-large' : 'mul-small';
     case '/':
-      return problem.right >= 7 ? 'div-large' : 'div-small';
+      if (right < 2 || right > 12) return null;
+      return right >= 7 ? 'div-large' : 'div-small';
   }
 }
 
@@ -197,6 +142,7 @@ export function skillBuckets(problems: readonly SolvedProblem[]): SkillBucket[] 
   const byKey = new Map<SkillBucket['key'], number[]>();
   for (const solvedProblem of problems) {
     const key = bucketOf(solvedProblem.problem);
+    if (key === null) continue;
     const times = byKey.get(key) ?? [];
     times.push(solvedProblem.solveMs);
     byKey.set(key, times);
@@ -223,7 +169,7 @@ export function weakestBuckets(
   return buckets
     .filter((bucket) => bucket.solved >= minSolved)
     .sort((a, b) => b.medianSolveMs - a.medianSolveMs)
-    .slice(0, limit);
+    .slice(0, Math.max(0, limit));
 }
 
 /** One individual slow solve, for the "toughest problems" list. */
@@ -238,7 +184,7 @@ export interface SlowestSolve {
 export function slowestSolves(problems: readonly SolvedProblem[], limit: number): SlowestSolve[] {
   return [...problems]
     .sort((a, b) => b.solveMs - a.solveMs)
-    .slice(0, limit)
+    .slice(0, Math.max(0, limit))
     .map((solvedProblem) => ({
       text: solvedProblem.text,
       op: solvedProblem.problem.op,

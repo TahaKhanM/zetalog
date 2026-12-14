@@ -16,11 +16,6 @@ const KEYS = [
 const EXTENSION_REDIRECT_URI =
   'https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/zetalog-link';
 
-/**
- * The mere fact this test module imported `env` at the top without throwing is
- * the primary proof that env parsing is lazy: a module that parsed at import
- * time would crash CI (which has no env vars) before any test ran.
- */
 describe('env (lazy parsing)', () => {
   beforeEach(() => {
     // Start every test from a clean slate regardless of the ambient shell env.

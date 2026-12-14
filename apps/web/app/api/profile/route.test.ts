@@ -17,8 +17,8 @@ function request(body: unknown): Request {
 
 function deps(over: Partial<ProfilePostDeps> = {}): ProfilePostDeps {
   return {
-    authenticate: vi.fn(async () => Promise.resolve('user-1')),
-    updateProfile: vi.fn(async () => Promise.resolve('ok' as const)),
+    authenticate: vi.fn(() => Promise.resolve('user-1')),
+    updateProfile: vi.fn(() => Promise.resolve('ok' as const)),
     ...over,
   };
 }
@@ -27,7 +27,7 @@ describe('POST /api/profile', () => {
   it('returns 401 when not signed in', async () => {
     const response = await handleProfilePost(
       request({ displayName: 'ada' }),
-      deps({ authenticate: vi.fn(async () => Promise.resolve(null)) }),
+      deps({ authenticate: vi.fn(() => Promise.resolve(null)) }),
     );
     expect(response.status).toBe(401);
   });
@@ -41,13 +41,13 @@ describe('POST /api/profile', () => {
   it('returns 409 when the name is already taken', async () => {
     const response = await handleProfilePost(
       request({ displayName: 'ada' }),
-      deps({ updateProfile: vi.fn(async () => Promise.resolve('taken' as const)) }),
+      deps({ updateProfile: vi.fn(() => Promise.resolve('taken' as const)) }),
     );
     expect(response.status).toBe(409);
   });
 
   it('sets a valid name and returns 200', async () => {
-    const updateProfile = vi.fn(async () => Promise.resolve('ok' as const));
+    const updateProfile = vi.fn(() => Promise.resolve('ok' as const));
     const response = await handleProfilePost(
       request({ displayName: 'quant_king' }),
       deps({ updateProfile }),
@@ -58,7 +58,7 @@ describe('POST /api/profile', () => {
   });
 
   it('sets the independent flag without touching the name', async () => {
-    const updateProfile = vi.fn(async () => Promise.resolve('ok' as const));
+    const updateProfile = vi.fn(() => Promise.resolve('ok' as const));
     const response = await handleProfilePost(
       request({ independent: true }),
       deps({ updateProfile }),
@@ -68,7 +68,7 @@ describe('POST /api/profile', () => {
   });
 
   it('clears the independent flag', async () => {
-    const updateProfile = vi.fn(async () => Promise.resolve('ok' as const));
+    const updateProfile = vi.fn(() => Promise.resolve('ok' as const));
     const response = await handleProfilePost(
       request({ independent: false }),
       deps({ updateProfile }),
@@ -78,7 +78,7 @@ describe('POST /api/profile', () => {
   });
 
   it('sets the leaderboard opt-out without touching the name', async () => {
-    const updateProfile = vi.fn(async () => Promise.resolve('ok' as const));
+    const updateProfile = vi.fn(() => Promise.resolve('ok' as const));
     const response = await handleProfilePost(
       request({ leaderboardOptOut: true }),
       deps({ updateProfile }),
@@ -89,7 +89,7 @@ describe('POST /api/profile', () => {
   });
 
   it('passes combined changes as one atomic update request', async () => {
-    const updateProfile = vi.fn(async () => Promise.resolve('ok' as const));
+    const updateProfile = vi.fn(() => Promise.resolve('ok' as const));
     const response = await handleProfilePost(
       request({ displayName: 'quant_king', independent: true, leaderboardOptOut: true }),
       deps({ updateProfile }),
@@ -106,14 +106,15 @@ describe('POST /api/profile', () => {
   it('rejects a body with nothing to change', async () => {
     const response = await handleProfilePost(request({}), deps());
     expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'bad-request' } });
   });
 });
 
 describe('GET /api/profile', () => {
   function getDeps(over: Partial<ProfileGetDeps> = {}): ProfileGetDeps {
     return {
-      authenticate: vi.fn(async () => Promise.resolve('user-1')),
-      readProfile: vi.fn(async () =>
+      authenticate: vi.fn(() => Promise.resolve('user-1')),
+      readProfile: vi.fn(() =>
         Promise.resolve({ displayName: 'ada', independent: false, leaderboardOptOut: false }),
       ),
       ...over,
@@ -122,7 +123,7 @@ describe('GET /api/profile', () => {
 
   it('returns 401 when not signed in', async () => {
     const response = await handleProfileGet(
-      getDeps({ authenticate: vi.fn(async () => Promise.resolve(null)) }),
+      getDeps({ authenticate: vi.fn(() => Promise.resolve(null)) }),
     );
     expect(response.status).toBe(401);
   });
@@ -130,7 +131,7 @@ describe('GET /api/profile', () => {
   it('returns the profile flags', async () => {
     const response = await handleProfileGet(
       getDeps({
-        readProfile: vi.fn(async () =>
+        readProfile: vi.fn(() =>
           Promise.resolve({ displayName: 'ada', independent: true, leaderboardOptOut: true }),
         ),
       }),
@@ -145,7 +146,7 @@ describe('GET /api/profile', () => {
 
   it('returns 404 when there is no profile row yet', async () => {
     const response = await handleProfileGet(
-      getDeps({ readProfile: vi.fn(async () => Promise.resolve(null)) }),
+      getDeps({ readProfile: vi.fn(() => Promise.resolve(null)) }),
     );
     expect(response.status).toBe(404);
   });

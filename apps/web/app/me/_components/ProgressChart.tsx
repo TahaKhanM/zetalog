@@ -5,12 +5,6 @@ import { useMemo, useRef, useState } from 'react';
 import { configLabel, formatRelativeTime } from '@/lib/format';
 import type { MeGame } from '@/lib/me';
 
-/**
- * Adaptive score-over-time chart: a recent-scores list under 5
- * games on a config, a sparkline for 5–19, and a full line chart with a range
- * selector at 20+. Single steel-blue series — stroke only, Azeret Mono axes, PB point in maroon, crosshair + tooltip on hover.
- */
-
 interface Point {
   readonly score: number;
   readonly playedAt: string;
@@ -18,12 +12,17 @@ interface Point {
 
 const RANGE_OPTIONS = [20, 50, Infinity] as const;
 
-export function ProgressChart({ games }: { games: readonly MeGame[] }): React.JSX.Element {
+export function ProgressChart({
+  games,
+  now,
+}: {
+  games: readonly MeGame[];
+  now: number;
+}): React.JSX.Element {
   const accepted = useMemo(
     () =>
       games
         .filter((game) => game.status === 'accepted')
-        .slice()
         .sort((a, b) => Date.parse(a.playedAt) - Date.parse(b.playedAt)),
     [games],
   );
@@ -37,15 +36,11 @@ export function ProgressChart({ games }: { games: readonly MeGame[] }): React.JS
 
   const [selected, setSelected] = useState<string | null>(configs[0] ?? null);
   const [range, setRange] = useState<number>(Infinity);
-  const activeConfig = selected ?? configs[0] ?? null;
+  const activeConfig =
+    selected !== null && configs.includes(selected) ? selected : (configs[0] ?? null);
 
-  const series: Point[] = useMemo(() => {
-    if (activeConfig === null) return [];
-    const all = accepted
-      .filter((game) => game.fingerprint === activeConfig)
-      .map((game) => ({ score: game.score, playedAt: game.playedAt }));
-    return Number.isFinite(range) ? all.slice(-range) : all;
-  }, [accepted, activeConfig, range]);
+  const matches = accepted.filter((game) => game.fingerprint === activeConfig);
+  const series = Number.isFinite(range) ? matches.slice(-range) : matches;
 
   if (activeConfig === null) {
     return (
@@ -55,7 +50,7 @@ export function ProgressChart({ games }: { games: readonly MeGame[] }): React.JS
     );
   }
 
-  const fullCount = accepted.filter((game) => game.fingerprint === activeConfig).length;
+  const fullCount = matches.length;
 
   return (
     <div>
@@ -88,7 +83,7 @@ export function ProgressChart({ games }: { games: readonly MeGame[] }): React.JS
                 key={String(option)}
                 type="button"
                 className="tab"
-                aria-selected={range === option}
+                aria-pressed={range === option}
                 onClick={() => {
                   setRange(option);
                 }}
@@ -101,18 +96,17 @@ export function ProgressChart({ games }: { games: readonly MeGame[] }): React.JS
       </div>
 
       {fullCount < 5 ? (
-        <RecentList series={series} />
+        <RecentList series={series} now={now} />
       ) : fullCount < 20 ? (
         <Sparkline series={series} />
       ) : (
-        <LineChart series={series} />
+        <LineChart series={series} now={now} />
       )}
     </div>
   );
 }
 
-function RecentList({ series }: { series: readonly Point[] }): React.JSX.Element {
-  const now = Date.now();
+function RecentList({ series, now }: { series: readonly Point[]; now: number }): React.JSX.Element {
   return (
     <ul className="recent-list">
       {[...series].reverse().map((point, index) => (
@@ -164,7 +158,7 @@ function Sparkline({ series }: { series: readonly Point[] }): React.JSX.Element 
   );
 }
 
-function LineChart({ series }: { series: readonly Point[] }): React.JSX.Element {
+function LineChart({ series, now }: { series: readonly Point[]; now: number }): React.JSX.Element {
   const [hover, setHover] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
@@ -192,8 +186,8 @@ function LineChart({ series }: { series: readonly Point[] }): React.JSX.Element 
     0,
   );
 
-  const now = Date.now();
   const hovered = hover !== null ? series[hover] : undefined;
+  const last = series.at(-1);
 
   function onMove(event: React.PointerEvent<SVGSVGElement>): void {
     const svg = svgRef.current;
@@ -259,7 +253,7 @@ function LineChart({ series }: { series: readonly Point[] }): React.JSX.Element 
           {series[0] !== undefined ? formatRelativeTime(series[0].playedAt, now) : ''}
         </text>
         <text x={width - pad.right} y={height - 8} className="chart-axis num" textAnchor="end">
-          now
+          {last !== undefined ? formatRelativeTime(last.playedAt, now) : ''}
         </text>
       </svg>
 

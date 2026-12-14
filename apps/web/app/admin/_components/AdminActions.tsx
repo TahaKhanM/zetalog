@@ -3,11 +3,6 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-/**
- * Approve/Reject controls for one quarantined game. Approve promotes it to
- * accepted (it ranks); reject moves it to rejected (audit). Refreshes the queue
- * on success so the resolved card drops out.
- */
 export function AdminActions({ gameId }: { gameId: string }): React.JSX.Element {
   const router = useRouter();
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
